@@ -1,15 +1,70 @@
 ---
 title: Containerisation in Fullstack Development
-description: This article shows course contents of The POWA Project
+description: What a container really is, how it differs from a virtual machine, and why images, ports and volumes exist
 keywords:
   [
-    "javascript",
+    "containerisation",
+    "docker",
+    "virtual machine",
+    "docker image",
+    "docker volume",
+    "port mapping",
     "the powa project",
-    "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## Before Containers
+
+The problem of "it works on my machine" is much older than Docker. Traditionally, software teams solved it with a _virtual machine_, a complete computer simulated by software, with its own operating system inside. Give everyone a copy of the same virtual machine and the differences disappear.
+
+It works, but it is heavy. Each virtual machine carries a whole operating system, so it takes gigabytes of storage, reserves its own memory, and needs some time to boot. If you want to run a database, a backend and a reverse proxy separately, you are running three operating systems for the sake of three programs.
+
+## What a Container Is
+
+A container takes a shortcut. The core of an operating system is called the _kernel_, it is the part that talks to the hardware. Containers on the same computer share one kernel, and each of them only carries its own files.
+
+![Three virtual machines each carry a guest operating system, while three containers share one kernel](/images/course/part1/container-vs-vm.svg "What each of them has to carry")
+
+It sounds like magic, but a container is only a normal process with a limited view. The kernel shows it a different set of files, a different network and a different list of processes, so the program believes that it has the computer to itself. Think of a hotel, every guest has a private room with a lock, while the building, the water and the electricity are shared.
+
+This is also the weak point. A virtual machine is a separate house, so it isolates its guests better than a hotel room does. When you have to run code from people you do not trust, the extra weight could be worth it.
+
+One thing might confuse you if you use macOS or Windows. The containers in this course need a Linux kernel and your computer does not have one, so Docker Desktop quietly runs a small Linux virtual machine for all of them to share.
+
+## Images
+
+A container is created from an _image_, which is a package of files that never changes. The relationship is similar to a recipe and a dish, you can cook the same recipe as many times as you like, and spilling one dish does not ruin the recipe.
+
+In our `compose.yaml`, the image is `postgres:19`. The part before the colon is the name, and the part after it is the _tag_, which usually refers to a version. Always write the tag. Without it you get whatever is the latest on that day, and one morning your database would be a different version for no obvious reason.
+
+We only use an image made by others in Part I. In Part VII we will write a _Dockerfile_, the recipe for an image of our own application.
+
+## Ports and Volumes
+
+By default nobody can reach a container from the outside, and nothing it writes survives after it is removed. That is safe but not very useful for a database, so we open two holes in the wall on purpose.
+
+![A program reaches PostgreSQL through a published port, and PostgreSQL keeps its data in a volume outside the container](/images/course/part1/compose-port-and-volume.svg "Two holes in the wall")
+
+The first one is a _port_, it lets the traffic in:
+
+```yaml
+ports:
+  - "127.0.0.1:5432:5432"
+```
+
+Read it from right to left. Port 5432 of the container is connected to port 5432 of your computer, and `127.0.0.1` means that only your own computer can use it. Many tutorials leave the address out, then Docker accepts connections from everywhere, and your database is open to anyone who can reach your computer. It is a small detail with an expensive consequence once you do it on a server.
+
+The second one is a _volume_, it lets the data out:
+
+```yaml
+volumes:
+  - db-data:/var/lib/postgresql
+```
+
+Containers are meant to be thrown away, and whatever is written inside goes away with them. PostgreSQL writes its data to `/var/lib/postgresql`, so we place a volume there. The container thinks it is writing to its own disk, while the data is actually stored outside and waits for the next container.
+
+If you follow a guide written for version 17 or below, you will see `/var/lib/postgresql/data` instead. The path changed in version 18, so check which version a guide was written for before you copy from it, the wrong path could cost you your data.
+
+## When Not to Use It
+
+Containers are not free of charge. There is one more tool to learn, one more layer to look into when something breaks, and some extra memory if you are not on Linux. For a small script that only you will run, it is not worth it. As soon as there is a second person or a second computer involved, it usually is.

@@ -1,15 +1,65 @@
 ---
 title: Docker
-description: This article shows course contents of The POWA Project
+description: What problem Docker solves, and the few commands you need for this course
 keywords:
   [
-    "javascript",
+    "docker",
+    "containers",
+    "docker compose",
     "the powa project",
     "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## The Problem
+
+You write an application, it runs perfectly on your computer, and you send it to a colleague. It does not start. After an hour of troubleshooting, you find out that they have an older version of NodeJS, a different database, and a missing setting that you changed two years ago and forgot about. The only thing you can say is that it works on your machine.
+
+The code is the same on both sides, everything around it is not. An application depends on a runtime, some libraries, a few settings and an operating system, and a copy of the source code carries none of them.
+
+## The Option
+
+We could pack the application together with everything it needs, and run the package in an isolated space called a _container_. It is like creating a controlled environment for an experiment, so the result would not be affected by external factors such as the room temperature. This is the approach we follow, and _Docker_ is the option we pick.
+
+We use it for two things in this course. In Part I it runs PostgreSQL, so you do not have to install a database. In Part VII it runs our whole application on a server.
+
+## The Why
+
+The [constraint](/docs/introduction/tradeoffs) that matters here is that the application has to behave the same on at least two computers, yours and the server.
+
+| What we get                                              | What we pay                                                 |
+| -------------------------------------------------------- | ----------------------------------------------------------- |
+| The same package runs on every computer                  | One more layer to look into when something breaks           |
+| It starts within seconds and shares one operating system | Weaker isolation than a virtual machine                     |
+| You can throw it away and start again                    | Data has to be stored outside on purpose, or it is gone too |
+
+We pick Docker over the other container tools because it is the best documented one. When something goes wrong, someone has most likely asked about it already.
+
+## The Commands
+
+There are a lot of Docker commands, you only need a handful of them. All of these run in the folder that has your `compose.yaml` file.
+
+| Command                         | What it does                                                 |
+| ------------------------------- | ------------------------------------------------------------ |
+| `docker compose up -d`          | Creates and starts everything in the file, in the background |
+| `docker compose ps`             | Shows what is running                                        |
+| `docker compose logs db`        | Shows what the service called `db` has been saying           |
+| `docker compose exec db ...`    | Runs a command inside the container of `db`                  |
+| `docker compose down`           | Removes the containers, keeps the data                       |
+| `docker compose down --volumes` | Removes the containers and the data                          |
+
+When something does not work, start with `logs`. Most of the time the answer is already there, written in plain English, waiting for someone to read it.
+
+## The Alternatives
+
+You could write down everything that has to be installed and follow the list on every computer. It adds nothing to learn and nothing to run, and it works until someone skips a line. For one program on one computer it is good enough.
+
+You could give everyone the same _virtual machine_, a complete computer simulated by software. The isolation is stronger, which is worth paying for when you run code that you do not trust. In return, each one carries a whole operating system, so it takes more space, more memory and more time to start.
+
+![Docker gives us the same package everywhere, we pay with one more layer and weaker isolation, and two alternatives make a different trade](/images/course/part1/powa-docker.svg "The whole decision on one page")
+
+_Podman_ is another option within the container approach. It runs the same containers and accepts nearly the same commands, so it is an easy change if your company does not want to pay for Docker Desktop.
+
+## What Comes Next
+
+If you want to know what happens under the hood, continue with [Containerisation](/docs/tooling/docker/containerisation).

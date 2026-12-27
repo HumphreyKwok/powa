@@ -1,15 +1,42 @@
 ---
 title: Part I - Storing Data
-description: This article shows course contents of The POWA Project
+description: Why an application starts with its data, and what the expense tracker can do by the end of the first part
 keywords:
   [
-    "javascript",
+    "database",
+    "postgresql",
+    "sql",
     "the powa project",
     "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
+    "expense tracker",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+Throughout this course we are going to build one application, an expense tracker. It records what you spend, tells you where the money went, and by the end of the course it will be running on the internet with your own login. It is a small application, but it has every piece that a large one has.
+
+We start with the data because everything else exists to serve it. The interface could be redesigned and the backend could be rewritten in another language, while the data usually outlives both of them. If the data is organised badly, no amount of nice buttons would save the application.
+
+## What You Will Have
+
+When you finish this part, there will be a database running on your computer that knows about expenses and categories, refuses the ones that make no sense, and answers questions about them. There is no interface yet, you talk to the database directly.
+
+![You send an insert statement to PostgreSQL, which checks the rules and writes one line to the disk](/images/course/part1/journey-of-one-expense-1.svg "The journey of one expense, part one")
+
+The diagram above shows the journey of one expense, it is a short trip at the moment. We will come back to this picture in every part and add another stop to it, until a click in your browser travels all the way to the disk and back.
+
+## How to Read a Lesson
+
+POWA is short for four things, and every lesson goes through them in this order.
+
+- **Problem**: what are we trying to solve?
+- **Option**: which approach do we follow, and which product do we pick for it?
+- **Why**: what do we get, what do we pay, and why is that a good deal for us?
+- **Alternatives**: which other approaches could solve it? NoSQL is an alternative to SQL, while MSSQL is only another option within SQL.
+
+The alternatives come last on purpose, it is easier to compare them once you have seen one solution working. You will not find a best solution in this course, there is only one that is good enough, and [Constraints and Trade-offs](/docs/introduction/tradeoffs) explains what that means. The tools will be replaced at some point, the four questions will not.
+
+## Before You Start
+
+You can do most of this part inside the page, there is nothing to install until the last section. When you get there, you will need Docker, the [Setup](/docs/introduction/setup) page tells you how to get it.
+
+When you are ready, move on to [Creating Data Source](/docs/course/part1/datasource).

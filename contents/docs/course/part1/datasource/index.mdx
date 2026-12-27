@@ -1,15 +1,312 @@
 ---
 title: Creating Data Source
-description: This article shows course contents of The POWA Project
+description: Design the tables of an expense tracker, run real SQL inside the page, then start a PostgreSQL of your own
 keywords:
   [
-    "javascript",
+    "postgresql",
+    "sql",
+    "relational database",
+    "docker compose",
+    "constraints",
+    "foreign key",
+    "index",
     "the powa project",
-    "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## The Problem
+
+Before we install anything, let's start with a notebook. You want to know where your money goes every month, so you write down every purchase on a page: the date, the amount, and what it was for. This works surprisingly well, people kept their accounts this way for hundreds of years, and none of them had to restart their notebook after an update.
+
+The trouble comes when the notebook grows. Finding out how much you spent on coffee last March means reading every line from the beginning, and if you wrote "coffee" on Monday and "Starbucks" on Tuesday, the total would be wrong anyway. A notebook is good at storing information, it is usually terrible at answering questions about it.
+
+Below is such a notebook, copied line by line into a real database. We ask it questions in a language called _SQL_, which reads almost like English: select these columns, from this table, where this condition is true. Try the three tasks, the hints are there for a reason.
+
+<SqlExercise id="reading-the-notebook" />
+
+The last answer is 3800. The amounts are in cents, so it says that you spent 38.00 on coffee in March. There is nothing wrong with your query, but if you look at the lines again, you had three coffees that month. One of them was written as "Coffee" and another one as "Starbucks", so the database left them out.
+
+This is worth remembering. The database gave a correct answer to the question you asked, it had no idea that you meant something else.
+
+## The Option
+
+The notebook could be fixed without a computer. Give every category a number, write the number instead of the word, and keep an index at the back that tells you which pages to look at. What we have just designed is more or less a _relational database_.
+
+This is the approach we are going to follow, and the option we pick is _PostgreSQL_. There are other ways to solve the problem, we will look at them at the end of the lesson, when you have something to compare them with.
+
+## The Why
+
+There is no best solution here, there is only one that is good enough under our [constraints](/docs/introduction/tradeoffs). One person makes around ten purchases a day, which is less than four thousand lines a year. We read them much more often than we write them, and a wrong total is worse than a slow one. These few facts decide everything below.
+
+| What we get                                                 | What we pay                                                     |
+| ----------------------------------------------------------- | --------------------------------------------------------------- |
+| A category is stored once, so renaming it is a single write | Reading its name takes a join, which is more work on every read |
+| Wrong records are refused                                   | Every write has to pass the checks first                        |
+| A saved expense survives a power cut                        | More I/O, each change goes to a log before it goes to the table |
+| A date can be found without reading everything              | An index, which takes space and slows down the writes           |
+| Answers to questions we have not thought of yet             | A server that has to be started, updated and backed up          |
+
+Most of the right column is paid when we write. We accept slower writes in exchange for faster and safer reads, which is a good deal for someone who writes ten lines a day. A sensor that records the temperature a thousand times per second has the opposite numbers, and its engineers would most likely cross out half of this table.
+
+As for PostgreSQL itself, it is free, it is widely used in production, and most of what you learn from it applies to other relational databases as well. If your team already runs one of them, use that instead, the notebook does not care.
+
+## Designing the Tables
+
+A relational database keeps its data in _tables_. The columns describe what we store, and each row is one record. Every line in our notebook mixes two different things, the expense and the kind of expense, so we give each of them its own table.
+
+![A notebook with three expenses becomes two linked database tables](/images/course/part1/notebook-to-database.svg "From a notebook to two tables")
+
+Every row needs something to identify it, because two coffees on the same day at the same price are still two coffees. This is called the _primary key_, usually a number handed out by the database. The expenses table then stores the number of the category instead of its name, which is known as a _foreign key_. If you ever want to rename a category, you change it in one place and every expense follows.
+
+Then come the rules, or _constraints_. A column marked as `not null` cannot be left empty, a `unique` one cannot repeat, and `check` accepts any condition you can think of. You could write these rules in your application code instead, and we will do some of that later for friendlier error messages. With that said, the code will be rewritten a few times and other programs might connect to the same database, so the rules inside the database are the hardest ones to walk around.
+
+One detail deserves an explanation. We store 38.00 as 3800 cents because computers are surprisingly bad at decimals, if you ask JavaScript for `0.1 + 0.2`, the answer is `0.30000000000000004`. PostgreSQL has an exact decimal type called `numeric`, which is a perfectly good choice for money. We go with whole cents because they stay exact in every program we are going to write, not only in the database.
+
+As an example, here is a table for books. It has nothing to do with our expenses, so I am not spoiling the exercise.
+
+```sql
+create table books (
+  id int generated always as identity primary key,
+  title text not null,
+  pages int check (pages > 0)
+);
+
+insert into books (title, pages) values ('The Hobbit', 310);
+```
+
+Now it is your turn. The database below is empty.
+
+<SqlExercise id="designing-the-tables" />
+
+The last task fails, and that is the whole point. A notebook would accept category 99 without a word, and you would find out in December when the totals do not add up. An error on the day you make the mistake is usually much cheaper.
+
+## Asking Better Questions
+
+Splitting the data into two tables comes with a price. An expense on its own only tells you that it belongs to category 1, which is not very helpful for a human. To get the name back, we place the two tables side by side wherever the `category_id` of an expense matches the `id` of a category, this is called a _join_.
+
+The other new word is `group by`. Imagine sorting a stack of receipts on your desk, one pile for coffee, one for transport and one for food, then adding up each pile separately. That is what `group by` does, and `sum` is the adding up.
+
+<SqlExercise id="asking-better-questions" />
+
+Coffee in March is now 11600, or 116.00, while the notebook told us 38.00. The coffees are the same and so is the person who drank them. The only difference is that we decided what counts as coffee before we wrote it down.
+
+## Measuring the Trade-off
+
+So far you had to take my word for the price. The next database has 200,000 expenses in it, about 55 years of purchases at our pace.
+
+PostgreSQL stores everything in _pages_ of 8 kB, and touching a page is the basic unit of its work. If you put `explain (analyze, buffers)` in front of a query, it runs the query and reports how it was done. The line to look for starts with `Buffers`: `hit` counts the pages it found in memory, `read` counts the ones it had to fetch.
+
+<SqlExercise id="measuring-the-trade-off" />
+
+Without the index, PostgreSQL had to read 1,082 pages of 8 kB, which is the entire table. Here is the whole deal, the second row was measured separately on the same database.
+
+|                            | Without the index | With the index |
+| -------------------------- | ----------------- | -------------- |
+| Finding one day            | 1,082 pages       | 3 pages        |
+| Log written per 1,000 rows | 140 kB            | 211 kB         |
+| Space                      | 8,656 kB          | 10,064 kB      |
+
+An index exchanges space and write speed for read speed, nothing more. Whether it is a good deal depends on how often you read. We will keep it because we read a lot and the price is small, although with eight rows PostgreSQL would most likely ignore it, reading everything is faster.
+
+## A Database of Your Own
+
+The databases above live in your browser tab, they are gone as soon as you close it. We need one that stays. You could install PostgreSQL directly on your computer, but its version, its settings and its leftovers would become a part of your computer too. We will run it in a _container_ instead, have a look at the [Docker](/docs/tooling/docker) page first if you have never used one.
+
+Create a folder called `expense-tracker` and put these three files in it. The second one should look familiar, you have just written it.
+
+<Tabs defaultValue="compose" className="pt-5 pb-1">
+  <TabsList>
+    <TabsTrigger value="compose">compose.yaml</TabsTrigger>
+    <TabsTrigger value="schema">schema.sql</TabsTrigger>
+    <TabsTrigger value="seed">seed.sql</TabsTrigger>
+  </TabsList>
+  <TabsContent value="compose">
+
+```yaml
+services:
+  db:
+    image: postgres:19
+    environment:
+      POSTGRES_USER: powa
+      POSTGRES_PASSWORD: powa_local_only
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql
+      - ./schema.sql:/docker-entrypoint-initdb.d/1-schema.sql:ro
+      - ./seed.sql:/docker-entrypoint-initdb.d/2-seed.sql:ro
+
+volumes:
+  db-data:
+```
+
+  </TabsContent>
+  <TabsContent value="schema">
+
+```sql
+create table categories (
+  id int generated always as identity primary key,
+  name text not null unique
+);
+
+create table expenses (
+  id int generated always as identity primary key,
+  spent_on date not null,
+  amount_cents int not null check (amount_cents > 0),
+  note text,
+  category_id int not null references categories (id)
+);
+
+create index expenses_spent_on_idx on expenses (spent_on);
+```
+
+  </TabsContent>
+  <TabsContent value="seed">
+
+```sql
+insert into categories (name) values ('coffee'), ('transport'), ('food');
+
+insert into expenses (spent_on, amount_cents, note, category_id) values
+  ('2027-03-03', 3800, null, 1),
+  ('2027-03-03', 1200, 'bus', 2),
+  ('2027-03-04', 4200, 'Starbucks', 1),
+  ('2027-03-05', 6500, 'lunch', 3),
+  ('2027-03-08', 3600, null, 1),
+  ('2027-03-09', 1150, 'train', 2),
+  ('2027-03-13', 21800, 'groceries', 3),
+  ('2027-04-01', 3800, null, 1);
+```
+
+  </TabsContent>
+</Tabs>
+
+The `compose.yaml` file describes what we want to run. It asks for version 19 of PostgreSQL, creates a user called `powa`, and opens port 5432 to your own computer only. The `db-data` line keeps the data in a _volume_, which is a piece of storage that lives outside the container. The last two lines hand over your SQL files, PostgreSQL runs them once when it starts with an empty volume.
+
+<Note title="About that password" type="warning">
+  It is written in plain text and published on this website, which is fine for a
+  database that only your own computer can reach. Never reuse it for anything
+  online, we will handle real secrets when we deploy.
+</Note>
+
+Start it with the following command. The first run takes a while since it has to download PostgreSQL.
+
+```bash
+docker compose up -d
+```
+
+## Checkpoint
+
+Ask your own database how much you spent on each category. If it complains about a missing table, give it a few seconds to finish starting and try again.
+
+```bash
+docker compose exec db psql -U powa -c "
+  select c.name, sum(e.amount_cents)
+  from expenses e
+  join categories c on c.id = e.category_id
+  group by c.name
+  order by sum(e.amount_cents) desc;"
+```
+
+You should see the same numbers as in the exercise:
+
+```text
+   name    |  sum
+-----------+-------
+ food      | 28300
+ coffee    | 15400
+ transport |  2350
+(3 rows)
+```
+
+## Break It on Purpose
+
+Things will go wrong at some point, it is better to see it happen when nothing is at stake. Add an expense of your own first, so you can recognise it later.
+
+```bash
+docker compose exec db psql -U powa -c "
+  insert into expenses (spent_on, amount_cents, note, category_id)
+  values ('2027-04-02', 4500, 'mine', 1);"
+```
+
+Now remove the container completely, create a new one, and look for your expense.
+
+```bash
+docker compose down
+docker compose up -d
+docker compose exec db psql -U powa -c "select * from expenses where note = 'mine';"
+```
+
+It is still there, although the container that stored it no longer exists. The data was never inside the container, it was in the volume. Do the same thing again with one extra word, and think about what you expect before you run it.
+
+```bash
+docker compose down --volumes
+docker compose up -d
+docker compose exec db psql -U powa -c "select * from expenses where note = 'mine';"
+```
+
+This time it is gone, and only the rows from `seed.sql` came back. The commands are almost identical, one of them replaces a container and the other one deletes your data. I would suggest you remember the difference before you have something important in there.
+
+## The Alternatives
+
+You have one working solution now, which makes it easier to judge the others. An alternative is a different approach to the same problem, and each of them makes a different trade.
+
+A _text file_ is the cheapest to write, a new expense is only one more line at the end. You pay for it on every read, since any question means going through the whole file, and two programs writing at the same time could destroy each other's work. It is good enough for one person with one program.
+
+A _spreadsheet_ gives you an interface for free. In return, it accepts almost anything you type, and it was designed for people rather than for programs. If only people will ever touch the data, it is probably the better choice.
+
+A _document database_, the most common kind of _NoSQL_, keeps everything about an expense in one place. Reading or writing a whole record takes a single step without any join, but the name of the category is copied into every document, so renaming it means rewriting all of them. It is a good trade when every record has a different shape.
+
+![PostgreSQL gives us correct records and quick answers, we pay with slower writes, more space and a server to run, and three alternatives make a different trade](/images/course/part1/powa-data-source.svg "The whole decision on one page")
+
+There are also other options within the approach we picked. _SQLite_ keeps the database in a single file and needs no server, but only one program can write at a time. _MySQL_ is probably the closest relative of PostgreSQL. _SQL Server_, also known as MSSQL, is common in companies that already run on Microsoft, and its full version needs a paid licence.
+
+Moving to another option later is usually manageable. Moving to another alternative often means rewriting a good part of the application, so that is the decision worth spending your time on.
+
+## Exercises
+
+Try them before you open the answers. For the first one, you can use the SQL box under Asking Better Questions, press Reset to start from a clean database.
+
+1. **Extend.** Give each category an optional monthly budget, set the budget of coffee to 100.00, then list the categories that went over their budget in March.
+
+<details>
+<summary>Answer</summary>
+
+```sql
+alter table categories
+  add column budget_cents int check (budget_cents > 0);
+
+update categories set budget_cents = 10000 where name = 'coffee';
+
+select c.name, sum(e.amount_cents) as spent_cents, c.budget_cents
+from expenses e
+join categories c on c.id = e.category_id
+where e.spent_on >= '2027-03-01' and e.spent_on < '2027-04-01'
+group by c.id
+having sum(e.amount_cents) > c.budget_cents;
+```
+
+You should see one row, coffee with 11600 against 10000. The budget is optional, so there is no `not null`. `having` works like `where`, but it filters the piles instead of the receipts.
+
+</details>
+
+2. **Diagnose.** Your colleague adds a new column to `schema.sql`, runs `docker compose restart`, and the column is not there. There is no error message anywhere. What happened?
+
+<details>
+<summary>Answer</summary>
+
+PostgreSQL only runs those files when it starts with an empty volume. The volume already had data in it, so the new `schema.sql` was never read. Your colleague could delete the volume and lose the data, or change the existing table with `alter table`. On a real system only the second one is acceptable, which is why teams keep every change to their tables in numbered files called _migrations_.
+
+</details>
+
+3. **Defend.** A friend tracks their expenses in a spreadsheet and asks why you went through all this trouble. Answer them in four short sentences: the problem, the option you picked, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Name the constraint before the tool, and say what you pay as well as what you get. For one person who only wants a monthly total it is the better choice, and it is fine to say so. The database pays off when a program needs to read and write the data, when more than one person uses it, or when a wrong value has consequences. If your answer only says that databases are more professional, try again.
+
+</details>
+
+## What Comes Next
+
+In the next part, we will write a program that talks to this database, so you no longer have to.
