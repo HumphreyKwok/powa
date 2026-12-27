@@ -1,15 +1,205 @@
 ---
 title: The Node Runtime
-description: This article shows course contents of The POWA Project
+description: One person asks for a report and everybody else has to wait, although a hundred slow questions at once are no problem
 keywords:
   [
-    "javascript",
+    "nodejs",
+    "event loop",
+    "async await",
+    "blocking",
+    "http server",
+    "concurrency",
     "the powa project",
-    "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## The Problem
+
+One of your users opens a report that takes three seconds. During these three seconds nobody else gets an answer, not even the person who only wants to see "hello".
+
+Here is the server, with two addresses and nothing suspicious in it. Save it as `report.js` and start it with `node report.js`:
+
+```js:report.js
+import http from "node:http"
+
+const server = http.createServer((request, response) => {
+  if (request.url === "/report") {
+    const end = Date.now() + 3000
+    while (Date.now() < end) {
+      // a long calculation
+    }
+  }
+  response.end("done\n")
+})
+
+server.listen(4000, "127.0.0.1")
+```
+
+Open two terminals next to each other. Ask for the report in the first one, and then quickly say hello in the second one:
+
+```bash
+curl http://127.0.0.1:4000/report
+curl http://127.0.0.1:4000/hello
+```
+
+The second one has nothing to calculate, and it hangs until the first one is finished. In our measurement, hello took 2.8 seconds. If three people ask for a report at the same time, the last of them waits for nine.
+
+It gets stranger. Replace the loop with a question to the database that takes just as long, and the problem disappears. A hundred people could be waiting for the same slow thing, and hello would still be answered at once. To see why, we have to know what is running our code.
+
+## The Option
+
+_Node_ is a _runtime_, a program that runs your JavaScript outside of a browser. It takes the engine from Chrome, which understands the language, and adds what a server needs: files, networks and processes. You have been using it since Part II without paying attention to it.
+
+There are many runtimes, and the most important difference between them is how they deal with many people at once. Node has made an unusual choice. It runs your code in a single line, one thing after another, never two at the same time.
+
+Think of a small café with one waiter. He takes your order, gives it to the kitchen, and moves on to the next table. He does not stand beside the stove until your coffee is ready. When the kitchen rings the bell, he picks up the cup and brings it to you. One waiter can look after many tables like this, because most of the time everybody is waiting for the kitchen.
+
+![One waiter takes orders and brings coffee while the kitchen, which is the database, the disk and the network, does the slow work](/images/course/part3/one-waiter.svg "Node never waits next to the stove")
+
+The waiter is your JavaScript, and the kitchen is everything that is slow: the database, the disk, the network. The bell is called the _event loop_. Whenever you write `await`, the waiter leaves your table and does something else until the bell rings.
+
+Now the first problem has an explanation. The loop in our report does not order anything from the kitchen. The waiter is sitting at your table, counting to three billion, and all the other tables are looking at him.
+
+## The Why
+
+| What we get                                                      | What we pay                                                       |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Thousands of people can wait at the same time for almost nothing | One long calculation stops everybody                              |
+| Two pieces of your code never run at the same moment             | A single program only uses one core of your processor             |
+| The same language in the browser and on the server               | We have to know which operations wait, and write `await` for them |
+| Very little memory for each connection                           | An error that nobody catches could end the program for everybody  |
+
+An expense tracker takes something from the database and sends it to somebody. It hardly calculates at all, it is a waiter's job from beginning to end, so the deal is a good one. For a program that edits videos all day, the same table would be an argument against Node.
+
+## A Hundred People
+
+It is easy to believe in the waiter when there are two tables. Let's fill the café. Add two more addresses to `report.js`, and change `(request, response) =>` to `async (request, response) =>` so that we can use `await` in it:
+
+```js:report.js
+  if (request.url === "/wait") {
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+  }
+  if (request.url === "/query") {
+    await pool.query("select pg_sleep(1)")
+  }
+```
+
+The first one waits for a second and does nothing. The second one asks PostgreSQL to do nothing for a second, so import the `pool` from `./src/db.js` at the top. Then invite a hundred people at once:
+
+```js:crowd.js
+const [url] = process.argv.slice(2)
+const start = performance.now()
+
+const visits = Array.from({ length: 100 }, () => fetch(url))
+await Promise.all(visits)
+
+console.log(Math.round(performance.now() - start), "ms")
+```
+
+```bash
+node crowd.js http://127.0.0.1:4000/wait
+node crowd.js http://127.0.0.1:4000/query
+```
+
+The first number is about 1,100. A hundred people waited for one second each, and it took one second in total. This is what Node is good at.
+
+The second number is about 10,000, and it might be the more useful one. Node was ready to serve everybody, and the database would have been too. It is our pool that only has ten connections, so ten people were served, then the next ten, and so on. The queue did not disappear, it moved to another place.
+
+That is worth remembering whenever something is slow. There is always a narrowest point, and making any other point wider changes nothing. You could raise the limit with `new pg.Pool({ max: 50 })`, and then you would find the next one.
+
+## Break It on Purpose
+
+So far the server was slow. Let's make it disappear. Add this address, and ask for it with `curl`:
+
+```js:report.js
+  if (request.url === "/crash") {
+    throw new Error("nobody has caught me")
+  }
+```
+
+`curl` gets an empty reply, and your terminal shows the error, and then the prompt. The server is gone, for this user and for everybody else. Since there is only one program, there is only one life.
+
+There are two lessons in it. The first one is that errors have to be caught at the place where a request comes in, so that one bad request gets a bad answer, and the others do not notice. We will do that in [Building the API](/docs/course/part3/building-the-api). The second one is that some error will escape anyway, on some night in the future. Something outside of the program has to notice and start it again. This is the subject of the next article.
+
+## Doing the Report Properly
+
+What do you do if you really need the report? Most of the time you should ask who is better at the job. If the long calculation is adding up expenses, let the database do it, you have seen in Part I that it is made for this. For the waiter it becomes one more order.
+
+If it has to happen in JavaScript, Node can hire a second waiter. It is called a _worker thread_, a separate line of code with its own memory, and the two of them send each other messages. For a calculation that takes minutes, you would rather write the job into a table, answer "we are working on it", and let another program pick it up.
+
+## Checkpoint
+
+Which of these stops everybody else on a Node server? Decide first, then open the answer.
+
+1. A query that takes five seconds
+2. Sorting a list of ten million numbers
+3. Waiting for another server that never answers
+4. `readFileSync` with a file of 2 GB
+5. A hundred thousand people who are connected and say nothing
+
+<details>
+<summary>Answer</summary>
+
+Numbers 2 and 4. Sorting is a calculation, and the waiter does it himself. The word `Sync` at the end of a function means "stand next to the stove until it is ready", which is fine in a small script and a bad idea in a server.
+
+The first one only occupies a connection. The third one costs very little, although you should put a limit on it, and Part IV is going to talk about that. The last one takes some memory and no time.
+
+</details>
+
+## The Alternatives
+
+You could have _one thread for each request_, the classic way in _Java_ and _C#_. It is as if every table had its own waiter, who is allowed to stand next to the stove. The code is easy to follow, a long calculation only bothers the person who asked for it, and all cores of the processor are used. In return, each waiter takes memory even when nothing happens, and two of them could reach for the same cup at the same time.
+
+You could use a language with _light threads_, such as _Go_. There are thousands of cheap waiters, and the language distributes them over the cores for you. It is an excellent choice for servers, and it is another language to learn next to the one you need for the browser anyway.
+
+You could run _one process per request or per customer_, as PostgreSQL does. It is the heaviest and the safest one, when one of them dies the others do not even notice.
+
+Within our approach there are other runtimes for JavaScript. _Deno_ and _Bun_ also have an event loop, they start faster or bring more tools with them, and most of our code would run on either of them without a change.
+
+## Exercises
+
+1. **Extend.** Write a server that answers `/` with the number of seconds it has been running and the number of requests it has answered. Then ask yourself where the counter is stored.
+
+<details>
+<summary>Answer</summary>
+
+```js
+import http from "node:http"
+
+const startedAt = Date.now()
+let requests = 0
+
+http
+  .createServer((request, response) => {
+    requests += 1
+    const seconds = Math.round((Date.now() - startedAt) / 1000)
+    response.end(`${seconds} seconds, ${requests} requests\n`)
+  })
+  .listen(4000, "127.0.0.1")
+```
+
+It lives in the memory of the program, so it starts from zero after every restart, and a second copy of the program would have its own. You do not need a lock for `requests += 1`, since two pieces of your code never run at the same time. If a browser counts twice, look at the network tab, it also asks for a small picture called `favicon.ico`.
+
+</details>
+
+2. **Diagnose.** A server answers in two milliseconds, except for a few times a day, when everybody has to wait for four seconds at the same moment. The database is not busy at that time. Where would you look?
+
+<details>
+<summary>Answer</summary>
+
+If everybody waits at the same moment, the waiter is sitting down somewhere. Look for a calculation that depends on the size of the data, such as turning a very large list into JSON, or a function with `Sync` in its name that runs once in a while. A slow query would only have delayed those who asked for it. The word "everybody" is the clue.
+
+</details>
+
+3. **Defend.** A colleague says that Node is a toy because it can only do one thing at a time. Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Agree with the fact and disagree with the conclusion. Your code does one thing at a time, and it hardly has anything to do, because the slow work happens elsewhere. Use the number you have measured, a hundred people who wait for a second are served in a second. Then name an application where your colleague would be right.
+
+</details>
+
+## What Comes Next
+
+You have a server, and it stops as soon as you close the terminal. In [Shipping It Once](/docs/course/part3/shipping-it-once) we rent a computer that never sleeps, put ten lines on it, and find out how many things have to go right before anyone else can see them.

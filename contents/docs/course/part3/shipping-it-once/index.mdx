@@ -1,0 +1,236 @@
+---
+title: Shipping It Once
+description: Your server works, you close the laptop, and it is gone. Ten lines of code move to a computer that never sleeps
+keywords:
+  [
+    "deployment",
+    "linux server",
+    "ssh",
+    "systemd",
+    "firewall",
+    "nodejs",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+Your server works. You close the laptop, and it is gone.
+
+Try it with the ten lines below, save them as `hello.js`, start it with `node hello.js` and open `http://127.0.0.1:4000`. Then send the address to a friend and ask what they see.
+
+```js:hello.js
+import http from "node:http"
+
+const host = process.env.HOST ?? "127.0.0.1"
+const startedAt = new Date().toISOString()
+
+const server = http.createServer((request, response) => {
+  response.end(`Running since ${startedAt}\n`)
+})
+
+server.listen(4000, host, () => console.log(`Listening on ${host}`))
+```
+
+They see nothing. `127.0.0.1` is the most confusing address in the world, since it means "this computer" on every computer. Your friend has just asked their own laptop about your server.
+
+Most courses would stop here and tell you that deployment is a topic for later. I think it is the other way around, the code is nothing more than a piece of text if you do not deploy it. So we ship something now, while it is only ten lines long. When something goes wrong today, you know that it cannot be the code, and that is worth a lot.
+
+## The Option
+
+We rent a small computer that is always on, copy our file to it, and ask its operating system to keep it running. We do all of it by hand. It is going to be tedious, and you should pay attention to how tedious it is, because in Part VII we will build something that does it for us.
+
+You need a server from any provider. Choose the smallest one, with an LTS version of _Ubuntu_, in a city near your users. You know from the first article why the city matters. When the provider asks for an _SSH key_, create one on your own computer and give them the public half, which is the file that ends in `.pub`:
+
+```bash
+ssh-keygen -t ed25519
+cat ~/.ssh/id_ed25519.pub
+```
+
+An SSH key comes in two parts. The public one is a lock that you can hand out to anybody, the private one is the only key that opens it, and it never leaves your computer.
+
+<Note title="Do not open your own computer instead" type="warning">
+  There are tools that make a program on your laptop visible to the whole
+  internet. They are convenient for five minutes, and they also open a door into
+  your home or your office network. If this is a work computer, it could get you
+  into real trouble. A rented server is a separate house, nothing of yours is in
+  it.
+</Note>
+
+## The Why
+
+| What we get                                               | What we pay                                                  |
+| --------------------------------------------------------- | ------------------------------------------------------------ |
+| It runs when your laptop is closed                        | A few dollars a month, whether somebody visits or not        |
+| It is the same Linux that most companies use              | Updates, passwords and firewalls are your job now            |
+| We see every step, so we know what a platform does for us | Every step could go wrong, and we have to find out which one |
+| Nothing is hidden, and nothing is specific to one company | More typing than clicking on a button called Deploy          |
+
+If you only want your application to be online, this is not a good deal, and we will come to that. If you want to know what happens when you click that button, it is the only one.
+
+## Ten Lines on a Server
+
+Write `YOUR_SERVER` as the address that your provider gave you. The first command brings you into the server, everything after it happens there:
+
+```bash
+ssh root@YOUR_SERVER
+curl -fsSL https://deb.nodesource.com/setup_26.x | bash -
+apt install -y nodejs
+node --version
+useradd --system --create-home --home-dir /srv/tracker tracker
+exit
+```
+
+The last command before `exit` creates a user called `tracker`. You came in as `root`, who is allowed to do anything, and our program should not be. If somebody finds a hole in it one day, they will find themselves in a very small room.
+
+Back on your own computer, copy the file. `scp` is the copy command that goes through SSH:
+
+```bash
+echo '{"type":"module"}' > hello-package.json
+scp hello.js root@YOUR_SERVER:/srv/tracker/server.js
+scp hello-package.json root@YOUR_SERVER:/srv/tracker/package.json
+```
+
+Now go back into the server and start it. You could use a second terminal to ask it something:
+
+```bash
+ssh root@YOUR_SERVER
+cd /srv/tracker
+node server.js
+```
+
+On the server, `curl http://127.0.0.1:4000` answers with `Running since ...`. On your phone, `http://YOUR_SERVER:4000` does not work. You are not finished, you have arrived at the interesting part.
+
+## Break It on Purpose
+
+There are three walls between your phone and those ten lines, and you are going to run into each of them.
+
+![A request from your phone has to pass the firewall of the provider, the firewall of the server, and the address that the program listens on](/images/course/part3/three-walls.svg "Three places where a request can stop")
+
+**The first wall is the program itself.** It listens on `127.0.0.1`, so it only hears what is said inside its own computer. It is a good default, and the reason why your database at home is safe. `ss -tlnp` shows you who is listening on which address. Stop the server and start it again with another address, `0.0.0.0` means "everybody":
+
+```bash
+HOST=0.0.0.0 node server.js
+```
+
+**The second wall is the firewall.** Many providers have one in their control panel, and Ubuntu has its own, called `ufw`. A port that is not on the list does not answer. Open the port for SSH first, and then ours. If you do it in the other order, you lock yourself out and have to ask your provider for help, it happens to almost everybody once.
+
+```bash
+ufw allow OpenSSH
+ufw allow 4000/tcp
+ufw enable
+```
+
+Now try your phone, and turn off the Wi-Fi so it does not cheat. There it is, `Running since`, on a device that has never been near your code.
+
+**The third wall is you.** Close the terminal, and reload the page on your phone. It is gone again. The program was started by your terminal, so it ended together with your terminal. We have moved the laptop problem to a more expensive computer.
+
+## Somebody Who Never Sleeps
+
+Every Linux server already has a program whose job is to start other programs and to watch them. It is called _systemd_. We have to describe what we want in a small file, on the server:
+
+```ini:/etc/systemd/system/tracker.service
+[Unit]
+Description=Expense tracker
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=tracker
+WorkingDirectory=/srv/tracker
+Environment=HOST=0.0.0.0
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+```
+
+You can create it with `nano /etc/systemd/system/tracker.service`. `Restart=always` is the line we have been looking for since the last article, where one error ended the whole server. The last line says that it should be started together with the computer. Tell systemd about it:
+
+```bash
+systemctl daemon-reload
+systemctl enable --now tracker
+systemctl status tracker
+```
+
+Close the terminal, and your phone still gets an answer. Now try to get rid of it. This kills the program in the hardest possible way, as our `/crash` address did:
+
+```bash
+pkill -9 node
+journalctl -u tracker -n 6 -o cat
+```
+
+```text
+tracker.service: Main process exited, code=killed, status=9/KILL
+tracker.service: Failed with result 'signal'.
+tracker.service: Scheduled restart job, restart counter is at 1.
+Started tracker.service - Expense tracker.
+Listening on 0.0.0.0
+```
+
+The page on your phone shows a new time, about two seconds after the old one died. `journalctl` is where everything goes that your program prints with `console.log`, you will need it. Finally, type `reboot`, wait for a minute, and reload the page once more.
+
+## Checkpoint
+
+You are done when all four of these are true. Please check them with your phone and not with the server itself.
+
+1. The page answers without Wi-Fi
+2. It answers after you have closed every terminal
+3. The time changes after `pkill -9 node`, and it comes back on its own
+4. It comes back after `reboot`
+
+This is version one of your deployment. It took you maybe an hour, and next time it will take a minute.
+
+## The Alternatives
+
+You could use a _hosted platform_, such as _Render_, _Railway_ or _Vercel_. You connect your Git repository, and everything in this article happens without you. For a small team it is often the better deal, because the time you save is worth more than the price. You pay more once you grow, and your application slowly starts to depend on things that only exist there.
+
+You could use _serverless functions_, such as _AWS Lambda_. There is no server that waits, your code is started when somebody asks and is gone afterwards, so you pay nothing when nobody comes. The first visitor after a break waits longer, and a program that wants to remember something or keep a pool of connections has a hard time.
+
+You could use a _server in your own office_. The data never leaves the building, and some companies have to do it that way. You are also responsible for the power, the disk, and for the person who unplugs it to charge a phone.
+
+Within our approach there are other ways to keep a program running. _PM2_ does the job of systemd for Node, it is comfortable and it is one more thing to install. _Docker_ can restart a container on its own, and we will move to it in Part VII, when there is more than one program to look after.
+
+## Exercises
+
+1. **Extend.** Change the text in `hello.js` and ship it again. Write down every command you need, then put them into a file called `ship.sh` so you never have to remember them.
+
+<details>
+<summary>Answer</summary>
+
+```bash:ship.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+scp hello.js root@YOUR_SERVER:/srv/tracker/server.js
+ssh root@YOUR_SERVER systemctl restart tracker
+curl http://YOUR_SERVER:4000
+```
+
+The second line stops the script at the first error, otherwise it would restart the server although the copy has failed. If you reload quickly enough, you will see that the page is down for a moment. For ten lines nobody cares, and it is the kind of thing that Part VII is about.
+
+</details>
+
+2. **Diagnose.** A colleague has shipped a server. On the server, `curl http://127.0.0.1:4000` works, and from outside there is no answer. Which places do you check, and in which order?
+
+<details>
+<summary>Answer</summary>
+
+Start from the inside. `ss -tlnp` shows whether the program listens on `127.0.0.1` or on `0.0.0.0`. Then `ufw status` shows the firewall of the server, and the last one is the firewall in the control panel of the provider. The error helps too, "connection refused" means that you have reached the computer and nobody is listening there, while an endless wait usually means that a firewall has thrown your request away without a word.
+
+</details>
+
+3. **Defend.** A friend says that you have wasted an hour, because on their platform it takes one click. Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+They might be right about the hour, so do not argue about that. Say what you know now that you did not know before, which address a program listens on, what a firewall does, and who starts the program after a crash. All of it is still there behind the click, and one day it will not work. Then say when you would click yourself.
+
+</details>
+
+## What Comes Next
+
+There is a computer on the internet that tells everybody how long it has been awake, which is honest but not very useful. In [Building the API](/docs/course/part3/building-the-api) we replace it with something that knows about your expenses, and find out why a server that always says OK is worse than one that complains.
