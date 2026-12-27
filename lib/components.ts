@@ -7,6 +7,7 @@ import { File, Folder } from "@/components/markdown/filetree"
 import RoutedLink from "@/components/markdown/link"
 import Mermaid from "@/components/markdown/mermaid"
 import Note from "@/components/markdown/note"
+import SqlExercise from "@/components/markdown/sql-exercise"
 import { Step, StepItem } from "@/components/markdown/step"
 
 export const components = {
@@ -19,6 +20,7 @@ export const components = {
   Mermaid,
   Note,
   pre: Pre,
+  SqlExercise,
   Step,
   StepItem,
   Tabs,

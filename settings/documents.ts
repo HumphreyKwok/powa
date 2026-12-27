@@ -11,6 +11,10 @@ export const Documents: Paths[] = [
         href: "/overview",
       },
       {
+        title: "Constraints and Trade-offs",
+        href: "/tradeoffs",
+      },
+      {
         title: "Prerequisites",
         href: "/prerequisites",
       },

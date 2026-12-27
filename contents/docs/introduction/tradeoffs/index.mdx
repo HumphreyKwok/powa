@@ -1,0 +1,81 @@
+---
+title: Constraints and Trade-offs
+description: Why there is no best solution, and how the non-functional requirements of an application decide what is good enough
+keywords:
+  [
+    "trade-offs",
+    "non-functional requirements",
+    "constraints",
+    "software engineering",
+    "system design",
+    "the powa project",
+    "fullstack development course",
+  ]
+---
+
+Ask ten engineers which database is the best, and you will most likely get ten answers and an argument. The question cannot be answered because it leaves out the most important part, best for what?
+
+This article is about the missing part. There is no code in it, but every lesson in this course comes back to it when we have to explain why we pick one thing over another.
+
+## What It Does and How Well
+
+The requirements of an application come in two kinds. The _functional requirements_ describe what it does, for instance, a user can record an expense and see the total of each month. The _non-functional requirements_ describe how well it has to do that: how fast, how safely, for how many people, and at what price.
+
+The first kind is easy to spot because users ask for it. The second kind usually stays silent until something goes wrong. Nobody tells you that the total should appear within a second, they only complain when it takes ten.
+
+Our expense tracker and the system of a bank have surprisingly similar features, both of them record an amount, a date and what it was for. Almost everything that makes the bank harder to build is on the second list.
+
+## Constraints
+
+Non-functional requirements are the _constraints_ of an application. They do not tell you what to build, they tell you what you cannot build. It is like buying a notebook that has to fit in your pocket, most of the shop is ruled out before you even look at the paper.
+
+A constraint is only useful when you can check it, so try to put a number on it. "It should be fast" is a wish, while "the total appears within one second" is a constraint. Here are the ones for our expense tracker:
+
+| Constraint       | The question to ask                  | Our expense tracker                 |
+| ---------------- | ------------------------------------ | ----------------------------------- |
+| Volume           | How much data will there be?         | Less than 4,000 expenses a year     |
+| Reads and writes | Which one happens more often?        | Mostly reads                        |
+| Latency          | How long could a user wait?          | One second                          |
+| Correctness      | What happens if a number is wrong?   | It is worse than being slow         |
+| Durability       | What could we afford to lose?        | Nothing that has been saved         |
+| Availability     | How long could it be down?           | An hour is annoying, not a disaster |
+| Security         | Who is allowed to see the data?      | Only its owner                      |
+| Cost             | How much money, and how many people? | One small server, one person        |
+
+None of them is a feature, yet together they decide the shape of the application. Change a few answers in the last column, and you would be building something very different with the same buttons on it.
+
+## Trade-offs
+
+Constraints cross out the alternatives that would not work, and there is usually more than one left. Nothing is wrong with any of the survivors, each of them gives you something and asks for something in return. This is called a _trade-off_.
+
+![Two constraints cross out the text file and the spreadsheet, then a trade-off chooses the relational database over the document database](/images/introduction/tradeoffs/constraints-and-trade-offs.svg "How we end up with a relational database in Part I")
+
+You will meet the same few trades again and again, only the names of the tools are different:
+
+| We get                                  | We pay                                             | For example                   |
+| --------------------------------------- | -------------------------------------------------- | ----------------------------- |
+| Faster reads                            | Slower writes and more space                       | An index                      |
+| Faster reads                            | Answers that might be out of date                  | A cache                       |
+| Data that survives a power cut          | More I/O, every change is written to a log first   | Most databases                |
+| A fact stored in one place only         | Reads that have to put the pieces back together    | Splitting data into tables    |
+| A service that survives a broken server | A second server, and two copies that have to agree | Replication                   |
+| Accounts that are harder to break into  | Users who have to do more to get in                | A second step when logging in |
+
+Many of these come down to _I/O_, the work of moving data between the memory, the disk and the network. Memory is fast but forgets everything when the power is gone, a disk remembers but it is a lot slower. Since the work has to be done at some point, the real question is when to pay for it. If you read far more often than you write, pay while writing. If you write all day and rarely look at the result, pay while reading.
+
+You do not have to take my word for it. In [Part I](/docs/course/part1/datasource) you will add an index to a table with 200,000 expenses and measure both sides. Finding a single day goes from 1,082 pages of data down to 3. In return, every write becomes about 50% heavier, and the index takes one sixth of the space of the table itself.
+
+## Good Enough
+
+There is no best solution. There is only one that is good enough under your constraints, at a price you are willing to pay. In practice, it usually goes like this:
+
+1. Write down the constraints, with numbers.
+2. Cross out everything that breaks one of them.
+3. Among the rest, pick the one that costs you the least.
+4. Write down what would change your mind.
+
+The third step is where it often goes wrong. It is tempting to prepare for a million users when you have one, but the capacity you do not use is not free, somebody has to pay for it, run it and understand it. At ten purchases a day, it would take us about 55 years to collect those 200,000 expenses.
+
+The last step is the easiest one to forget. A decision is only valid as long as its constraints are, and they do change, there could be more users, a new regulation or a smaller budget. If you wrote down the reason, you would know when to come back to it. If you did not, the next person only sees a strange decision without an explanation, and quite often that person is yourself.
+
+This is what the W in POWA is for. Whenever a lesson says why, it tells you what we get, what we pay, and which constraint made it a good deal.

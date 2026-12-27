@@ -33,6 +33,9 @@ async function parseMdx<Frontmatter>(rawMdx: string) {
     source: rawMdx,
     options: {
       parseFrontmatter: true,
+      // Pages come from this repository, so expressions such as
+      // chart={`...`} are allowed. Dangerous globals are still blocked.
+      blockJS: false,
       mdxOptions: {
         rehypePlugins: [
           preCopy,

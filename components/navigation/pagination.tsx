@@ -7,7 +7,7 @@ export default function Pagination({ pathname }: { pathname: string }) {
   const res = getPreviousNext(pathname)
 
   return (
-    <div className="flex items-center justify-between sm:py-7 py-5">
+    <div className="flex flex-wrap items-center justify-between gap-3 sm:py-7 py-5">
       <div>
         {res.prev && (
           <Link

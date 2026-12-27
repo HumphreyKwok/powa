@@ -1,17 +1,76 @@
 ---
 title: Setup
-description: Setting up and configuring your fullstack development environment
+description: The four tools you need for the course, why you need them, and what will cost money later
 keywords:
-  ["setup", "configuration", "layout", "Google", "SEO", "nextjs", "documents"]
+  [
+    "setup",
+    "vscode",
+    "nodejs",
+    "docker desktop",
+    "postman",
+    "the powa project",
+    "fullstack development course",
+  ]
 ---
 
-_(Incompleted, requires contributions)_
+Setting up an environment is usually the most boring part of a course, and a common reason to give up before it even starts. I try to keep it short. There are only four tools, and you do not need any of them for the first half of [Part I](/docs/course/part1), so feel free to start there and come back later.
 
-## Dev tools
+## Dev Tools
 
 I suggest the following setup:
 
-- VSCode
-- NodeJS
-- Docker Desktop
-- Postman
+<Step>
+  <StepItem title="VSCode">
+
+This is where you write your code. [VSCode](https://code.visualstudio.com/) is free, it runs on every major operating system, and most tutorials assume that you have it. Any other editor would work as well, we will not rely on any feature that only VSCode has.
+
+  </StepItem>
+  <StepItem title="NodeJS">
+
+NodeJS runs JavaScript outside of a browser, we will use it from Part II. Download the version marked as LTS from [nodejs.org](https://nodejs.org/), it stands for _Long-Term Support_. This course is written with version 26.
+
+```bash
+node --version
+```
+
+  </StepItem>
+  <StepItem title="Docker Desktop">
+
+Docker runs our database without installing it on your computer. If you have never heard of it, the [Docker](/docs/tooling/docker) page explains the idea in a few minutes. Get it from [docker.com](https://www.docker.com/products/docker-desktop/), open it once, then check that both commands answer.
+
+```bash
+docker --version
+docker compose version
+```
+
+  </StepItem>
+  <StepItem title="Postman">
+
+Postman sends requests to a backend, so we could test our API before there is any interface for it. You will not need it until Part III, get it from [postman.com](https://www.postman.com/downloads/) when we are there. `curl` does the same job from the terminal and is already installed on most computers.
+
+  </StepItem>
+</Step>
+
+<Note title="If this is your work computer" type="warning">
+  Docker Desktop is free for personal use, education and small businesses.
+  Larger companies need a paid subscription, at the time of writing the line is
+  drawn at 250 employees or 10 million US dollars of annual revenue. [Podman
+  Desktop](https://podman-desktop.io/) and [Rancher
+  Desktop](https://rancherdesktop.io/) are the usual options, ask your IT team
+  which one they prefer.
+</Note>
+
+## What Will Cost Money
+
+Everything on your own computer is free. However, this course takes deployment seriously, the code is nothing more than a piece of text if you do not deploy it, and putting something on the internet is not entirely free.
+
+| What                 | When  | Why                                                             |
+| -------------------- | ----- | --------------------------------------------------------------- |
+| A small Linux server | Day 4 | Your application needs a computer that never sleeps             |
+| A domain name        | Day 9 | Your users need an address, and HTTPS needs something to verify |
+
+The smallest server from most providers is more than enough, it is usually billed by the hour or by the month and you can delete it when you finish. If you do not want to pay for one, you could follow the same steps on a hosted platform with a free plan, we will go through the differences when we get there. You could also skip the deployment, but then you would miss the part that most courses skip as well.
+
+## Checkpoint
+
+If `node --version` and `docker compose version` both print a version number, you are ready. If one of them says that the command is not found, close the terminal and open a new one first, it solves the problem more often than you would expect.
