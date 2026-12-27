@@ -24,7 +24,14 @@ export default async function Pages({ params }: PageProps) {
     console.log(error)
     return notFound()
   }
-  if (!res) notFound()
+  if (!res) {
+    // Stops the build. Otherwise a page that cannot be rendered would be
+    // published as "not found" while the build reports success.
+    if (PageRoutes.some((page) => page.href === `/${pathName}`)) {
+      throw new Error(`Could not render /docs/${pathName}, see the error above`)
+    }
+    notFound()
+  }
 
   const { frontmatter, content, tocs } = res
 
