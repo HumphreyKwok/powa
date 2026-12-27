@@ -1,15 +1,41 @@
 ---
 title: Part III - Building Backend
-description: This article shows course contents of The POWA Project
+description: From three lines of text to an API on a computer that never sleeps
 keywords:
   [
-    "javascript",
+    "backend",
+    "http",
+    "nodejs",
+    "express",
+    "deployment",
     "the powa project",
     "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+Your expense tracker is a tool for one person on one computer. In this part it learns to answer questions from anywhere, which is what people mean by a _backend_.
+
+There are two ways to learn this. You could install a framework, copy the first example, and it would work within five minutes. When it stops working, you would not know where to look. We take the other way and begin with the text that travels between two computers, because every framework in every language ends up writing the same text.
+
+This is also the part where we deploy for the first time. It comes early on purpose, with a program that is only ten lines long. Deployment is not something you do when the application is finished, it is how you find out whether you have an application at all.
+
+## What You Will Have
+
+An API on a rented server, with an address that you can open on your phone. It lists your expenses, adds new ones, and refuses the ones that make no sense. The public copy is read-only for now, since there is no login yet.
+
+![A request travels over the network to Node, which checks it and asks PostgreSQL](/images/course/part3/journey-of-one-expense-3.svg "The journey of one expense, part three")
+
+The tool from Part II still works. Both of them use the same functions, and that is why we have put them into their own files.
+
+## Four Articles
+
+| Article                                                 | What does not add up                                         |
+| ------------------------------------------------------- | ------------------------------------------------------------ |
+| [How Data Travels](/docs/course/part3/how-data-travels) | The browser shows a page, and there is no web server         |
+| [The Node Runtime](/docs/course/part3/the_node_runtime) | One person asks for a report, and everybody else has to wait |
+| [Shipping It Once](/docs/course/part3/shipping-it-once) | It works, you close the laptop, and it is gone               |
+| [Building the API](/docs/course/part3/building-the-api) | Every answer is 200 OK, including the errors                 |
+
+## Before You Start
+
+You need the project from Part II, or a copy of it from the [repository](https://github.com/humphreykwok/powa/tree/main/examples/expense-tracker/part-2). For the third article you need a small Linux server, and it costs a few dollars a month. You can delete it at the end of the course. If you would rather not pay, read that article anyway and follow along with a hosted platform, the walls that a request has to pass are the same.

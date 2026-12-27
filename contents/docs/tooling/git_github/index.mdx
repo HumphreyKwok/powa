@@ -1,15 +1,81 @@
 ---
 title: Git & GitHub
-description: This article shows course contents of The POWA Project
+description: What problem Git solves, how GitHub is something else, and the dozen commands you need
 keywords:
   [
-    "javascript",
+    "git",
+    "github",
+    "version control",
+    "commit",
+    "branch",
     "the powa project",
     "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## The Problem
+
+It worked an hour ago. You have changed something in five files since then, and you do not remember what.
+
+Most people solve this once with a folder called `tracker-final`, and then with another one called `tracker-final-2-really`. It works for a few days and for one person. When a colleague changes the same file at the same time, somebody's work gets lost, and you will argue about whose it was.
+
+## The Option
+
+We keep a history. Whenever something is finished, we take a picture of the whole project, write a sentence next to it, and are able to come back to each of these pictures at any time. The approach is called _version control_, and _Git_ is the option we pick, together with nearly everybody else.
+
+_GitHub_ is not Git. Git is a program on your computer, and it needs no internet at all. GitHub is a place on the internet that keeps a copy of your history, and has built a lot of useful things around it, such as pull requests and the pipeline in [Part VII](/docs/course/part7/shipping-it-again).
+
+## The Why
+
+| What we get                                         | What we pay                                              |
+| --------------------------------------------------- | -------------------------------------------------------- |
+| Every state of the project can be restored          | You have to decide when a picture is worth taking        |
+| Two people can work on the same file                | Sometimes they change the same line, and have to talk    |
+| We know who changed a line, when, and hopefully why | The sentence is only as good as the person who writes it |
+| Trying something out costs nothing                  | A handful of commands with confusing names               |
+
+There are not many tools that are worth learning before you need them. This is one of them, because on the day you need it, it is too late to begin.
+
+## The Commands
+
+There are more than a hundred, and you will use these:
+
+| Command                     | What it does                                                        |
+| --------------------------- | ------------------------------------------------------------------- |
+| `git init`                  | Begins a history in this folder                                     |
+| `git status`                | Says what has changed, use it all the time                          |
+| `git diff`                  | Shows the changes line by line                                      |
+| `git add .`                 | Chooses what goes into the next picture, here everything            |
+| `git commit -m "..."`       | Takes the picture                                                   |
+| `git log --oneline`         | Shows the history, one line each                                    |
+| `git switch -c new-idea`    | Begins a side road called `new-idea`                                |
+| `git switch main`           | Goes back to the main road                                          |
+| `git merge new-idea`        | Brings the side road back into the road you are on                  |
+| `git clone`, `pull`, `push` | Copies a history from GitHub, gets the news, sends yours            |
+| `git restore file`          | Throws away your changes in a file since the last picture, for ever |
+
+The last one is the only command in this list that destroys something, because changes that have never been committed are not in any picture. Everything else can be taken back.
+
+## What Must Not Get In
+
+A history is kept for ever, and that includes mistakes. If you commit a password and remove it in the next commit, it is still in the picture before. So the first file in a new project should be a list of what Git must ignore:
+
+```text:.gitignore
+node_modules
+dist
+.env
+```
+
+If a secret has reached GitHub, do not spend your time on deleting it. Assume that somebody has it, and replace the password.
+
+## The Alternatives
+
+You could use the _history of your editor or your cloud drive_. It saves every few minutes without asking, which is comfortable. It does not know what belongs together, so you can restore a file and not a state.
+
+You could use a _central system_, such as _Subversion_ or _Perforce_, where the only complete history is on one server. Studios that make games like them, since Git is slow with very large files that are not text.
+
+Within the approach there are _Mercurial_ and _Jujutsu_, which have ideas that are easier to understand. For the place on the internet there are _GitLab_, _Bitbucket_ and others, and with _GitLab_ or _Forgejo_ you could run it on your own server.
+
+## What Comes Next
+
+If you want to know what is really inside of a commit, and how to get back something that you have thrown away, continue with [The Importance of Version Control](/docs/tooling/git_github/version_control).

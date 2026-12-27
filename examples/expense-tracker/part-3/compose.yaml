@@ -1,0 +1,13 @@
+services:
+  db:
+    image: postgres:19
+    environment:
+      POSTGRES_USER: powa
+      POSTGRES_PASSWORD: powa_local_only
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql
+
+volumes:
+  db-data:

@@ -1,0 +1,201 @@
+---
+title: How Data Travels
+description: A browser shows a page although there is no web server, and a page takes a second although the server needs almost no time
+keywords:
+  [
+    "http",
+    "tcp",
+    "dns",
+    "tls",
+    "networking",
+    "web server",
+    "nodejs",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+In a minute your browser is going to show you a web page, and there will be no web server anywhere. There is only a program that sends some text.
+
+Create a file called `raw.js` in your project and run it with `node raw.js`:
+
+```js:raw.js
+import net from "node:net"
+
+const page = "<h1>You had three coffees</h1>"
+
+const server = net.createServer((socket) => {
+  socket.on("data", (data) => {
+    console.log(data.toString())
+    socket.end(
+      "HTTP/1.1 200 OK\r\n" + "Content-Type: text/html\r\n" + "\r\n" + page
+    )
+  })
+})
+
+server.listen(4000, "127.0.0.1")
+```
+
+Open `http://127.0.0.1:4000` in your browser. There is a big headline about three coffees. `node:net` knows nothing about the web, it only opens a line and passes on whatever arrives, like a telephone. We wrote three lines of text into it, and the browser was satisfied.
+
+Now look at your terminal, because your browser has been talking too. It says something like this:
+
+```text
+GET / HTTP/1.1
+Host: 127.0.0.1:4000
+User-Agent: Mozilla/5.0 ...
+Accept: text/html, ...
+```
+
+That is all there is to it. The web is two programs that send each other text in a form they have agreed on. Your browser is one of them, and by the end of this part you will have written the other one.
+
+Our command-line tool has a limit that no amount of SQL could fix, it only works on the computer where the database is. If your phone is going to record a coffee, the coffee has to travel. So before we build a server, we should know what it means to travel.
+
+## The Option
+
+We could invent our own language, as PostgreSQL did, and then every phone would need a program that speaks it. There is a language that every device with a screen already speaks, it is called _HTTP_, so we take that one. It runs on top of a few other things, and each of them solves one problem.
+
+| Layer  | The problem it solves                          | Without it                                    |
+| ------ | ---------------------------------------------- | --------------------------------------------- |
+| _IP_   | Which computer do I want to reach?             | There is no address to send anything to       |
+| _TCP_  | Did everything arrive, and in the right order? | Parts of your page would be missing           |
+| _TLS_  | Is anybody reading or changing it on the way?  | The café next door could read your password   |
+| _HTTP_ | What do I want, and did it work?               | Bytes arrive, and nobody knows what they mean |
+
+There is one more helper, _DNS_. Computers are found by numbers such as `72.32.157.230`, and humans remember names. DNS is the phone book between the two.
+
+## The Why
+
+| What we get                                                     | What we pay                                                                 |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Every phone and every browser can use our server                | Text is larger than a format we could have invented                         |
+| We can read it with our own eyes, and debug it                  | So can everybody on the way, unless we encrypt it                           |
+| Thousands of tools understand it, from caches to monitoring     | The server cannot speak first, it can only answer                           |
+| Each request stands alone, any server could answer the next one | The server does not remember you, so you have to say who you are every time |
+
+The last row looks like a detail, and it will keep us busy for a whole article in Part V. A server that forgets you after every sentence is easy to replace and easy to copy. It also needs to be told, again and again, that you are logged in.
+
+## Where the Time Goes
+
+If your server needs one millisecond for an answer, how long does your user wait? Let's ask a server that is far away from most of us:
+
+```bash
+curl -s -o /dev/null https://www.postgresql.org/ -w "
+name found:   %{time_namelookup}
+line open:    %{time_connect}
+encrypted:    %{time_appconnect}
+first byte:   %{time_starttransfer}
+finished:     %{time_total}
+"
+```
+
+On Windows, write `curl.exe` and `-o NUL`. These are the seconds since the beginning, and in one of our measurements, from Hong Kong, they looked like this:
+
+| Step       | Finished after | What happened                                |
+| ---------- | -------------- | -------------------------------------------- |
+| Name found | 0.002 s        | The address was still in a phone book nearby |
+| Line open  | 0.163 s        | One trip there and back, "are you there?"    |
+| Encrypted  | 0.567 s        | A few more trips, to agree on a secret       |
+| First byte | 0.828 s        | Our question, some work, and the answer      |
+| Finished   | 1.033 s        | The rest of the page                         |
+
+More than half a second had passed before we were even able to ask our question. The server might be the fastest one in the world, and it would not help, because the time is spent on the road. Light in a cable needs around a fifth of a second to reach the other side of the planet and come back, and no engineer is going to improve that.
+
+![Finding the name, opening the line and agreeing on a secret each take a trip there and back before the first question is asked](/images/course/part3/round-trips.svg "Three conversations before the real one")
+
+You have seen the same thing in Part II, where a new connection to the database was much more expensive than a question. The answer is the same too: keep the line open and use it again. Ask `curl` for two pages in one go, and the second one skips all the greetings. In our measurement the first page began to arrive after 0.92 seconds, and the second one after 0.27.
+
+There are two things to remember from this table. Put your server near your users, and do not make them travel more often than necessary. Ten small questions one after another are ten trips, whatever your server does.
+
+## Break It on Purpose
+
+Remove one thing from `raw.js`, the empty line. It is the `"\r\n"` that stands alone before `page`. Start it again and reload your browser.
+
+The page is empty. There is no error, not in the browser and not in the terminal, and the headline has been sent, you can be sure about that. The empty line is what separates the _headers_, the information about the answer, from the _body_, the answer itself. Without it, the browser thinks that your headline is one more header, and a rather strange one, so it is ignored.
+
+This is what a protocol means. Each side does exactly what was agreed, and if you do not keep to the agreement, there is nobody to complain to. When we use a proper web server in the next article, it is going to write these lines for us, and I hope you will appreciate it a little more.
+
+You can also break it from the other side. Your browser sends its text in the right form because it has no choice, while a stranger can send whatever they like:
+
+```bash
+curl http://127.0.0.1:4000/delete/everything -H "User-Agent: Your Bank"
+```
+
+Look at the terminal, it says that your bank wants to delete everything. Nothing in a request is a fact. Every line of it was typed by the other side, and it deserves as much trust as the note with the 27 characters.
+
+## Your Best Friend, the Network Tab
+
+You are going to spend a lot of time asking "did the request arrive, and what came back". The browser can show you. Open the developer tools, in most browsers with F12, choose the tab called _Network_, and reload the page. Click on the request and you will find the same lines we have been writing by hand: the method, the address, the status, the headers and the body.
+
+Do it with a page that you visit every day. You might be surprised how many requests it takes, how many of them have nothing to do with what you wanted to read, and how long the first one took compared with all the others.
+
+## Checkpoint
+
+Without scrolling up, put these in order, and say which ones are skipped when you load a second page from the same server.
+
+1. The two sides agree on a secret
+2. The browser finds the number that belongs to the name
+3. The server sends `200 OK`
+4. The browser asks "are you there?" and the server says yes
+5. The browser sends `GET /`
+
+<details>
+<summary>Answer</summary>
+
+The order is 2, 4, 1, 5, 3. On a second page the first three of them, 2, 4 and 1, are skipped, because the line is still open. Only 5 and 3 are repeated.
+
+</details>
+
+## The Alternatives
+
+You could _keep the line open in both directions_ with _WebSocket_. It starts as an HTTP request and then turns into a conversation where the server can speak whenever it wants. A chat needs this, an expense tracker does not. You pay with a connection for every user that is online, even if they are asleep.
+
+You could use _gRPC_, which sends compact binary messages over HTTP. It is fast, and both sides have to know the exact shape of each message in advance. It is popular between servers inside a company, and browsers cannot speak it without help.
+
+You could write _your own protocol on top of TCP_, which is what we did with the raw server, and what PostgreSQL does. It could be perfect for one purpose, and nobody else in the world would understand it.
+
+There are choices within HTTP as well. _HTTP/2_ and _HTTP/3_ answer many questions over one line at the same time, and the newest one replaces TCP with something called _QUIC_ to save a trip at the beginning. You get them from the software in front of your application, usually without changing your code. The questions and the answers have looked the same since 1997.
+
+## Exercises
+
+1. **Extend.** Change `raw.js` so that `/` shows the headline and every other address answers with the status `404 Not Found`. The first line of the request tells you what the browser wants.
+
+<details>
+<summary>Answer</summary>
+
+```js
+socket.on("data", (data) => {
+  const [, address] = data.toString().split(" ")
+  const isHome = address === "/"
+  const status = isHome ? "200 OK" : "404 Not Found"
+  const page = isHome ? "<h1>You had three coffees</h1>" : "<h1>Nothing</h1>"
+  socket.end(`HTTP/1.1 ${status}\r\nContent-Type: text/html\r\n\r\n${page}`)
+})
+```
+
+The browser shows the second headline just like the first one. A status is information for programs, a human only sees what you put into the body.
+
+</details>
+
+2. **Diagnose.** A colleague in London says that your application is slow, and yours in Hong Kong is fast. It is the same server, in Hong Kong. The page makes eight requests, one after another, and each of them takes one millisecond on the server. Where does the time go?
+
+<details>
+<summary>Answer</summary>
+
+On the road. A trip from London to Hong Kong and back takes around 200 milliseconds, so eight requests in a row are 1.6 seconds, no matter how fast the server is. You could make fewer requests, send those that do not depend on each other at the same time, or move closer. A faster server is the one thing that would not help.
+
+</details>
+
+3. **Defend.** Someone suggests a compact binary protocol of your own for the expense tracker, because "HTTP wastes so much space with all that text". Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+They are right that the text is larger, a few hundred bytes for each request. Compare it with the constraints, ten expenses a day, and with what you would lose, every browser, every phone and the network tab. Say when you would agree, for instance, millions of small messages between two servers that you both control.
+
+</details>
+
+## What Comes Next
+
+We wrote three lines by hand, and a real server has to deal with hundreds of details. In [The Node Runtime](/docs/course/part3/the_node_runtime) we let Node do that, and meet a server that makes everybody wait because one person asked for a report.

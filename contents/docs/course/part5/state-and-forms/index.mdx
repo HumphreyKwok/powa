@@ -1,0 +1,367 @@
+---
+title: State and Forms
+description: You buy three coffees and the list shows one, because a function remembers the world as it was when it was created
+keywords:
+  [
+    "react hooks",
+    "stale closure",
+    "race condition",
+    "controlled inputs",
+    "useeffect",
+    "forms",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+You are buying a round of coffee for your team, so you press "Same again" three times. The list shows one new coffee. You reload the page, and there are three.
+
+We have the function for it on the server since Part IV. Add a prop `onRepeat` and a second button to `ExpenseList`, and write the function in `App` the way we have written `remove`:
+
+```tsx:web/App.tsx
+  async function repeat(id: number) {
+    const added = await api.repeat(id, crypto.randomUUID())
+    const original = expenses.find((expense) => expense.id === id)
+    if (original) setExpenses([{ ...original, id: added.id }, ...expenses])
+  }
+```
+
+It creates a new list and does not touch the old one, just as we have learnt. Press the button three times, quickly, before the first answer is back. If your own computer is too fast, choose "Slow 4G" in the network tab.
+
+Three requests, three times `201`, three rows in the database, and one on the screen. The database is right, and the screen is wrong, again.
+
+## A Photograph
+
+A component is a function, and each time React draws the page it calls this function again. Everything inside is created anew, including `repeat`. And each `repeat` holds on to the `expenses` from the moment when it was created, like a photograph.
+
+You pressed the button three times on the same drawing of the page, so you have called the same `repeat` three times, and all of them look at the same photograph with eight expenses in it. The first answer comes back and says "the eight from my photograph, and this one", which makes nine. The second one says the same about its own coffee, and replaces the list of the first. Nobody has lost anything, they have overwritten each other.
+
+If it reminds you of something, you are right. In Part II two programs read 5.00 from the same wallet, both added 1.00, and both wrote 6.00. Reading a value, waiting, and writing it back is the same mistake in a database and in a browser.
+
+## The Option
+
+There are two honest solutions. The first one is to say how the list should change instead of what it should become. If you give `setExpenses` a function, React calls it with the latest value and not with the photograph:
+
+```tsx
+setExpenses((current) => [{ ...original, id: added.id }, ...current])
+```
+
+It is the `cents = cents + 100` of React, and it is correct. It also means that we keep a second copy of the data in the browser, and that we have to repeat in JavaScript what the server does in SQL. What date does the new coffee have? Is it sorted into the right place? Which totals does it change?
+
+So we choose the second one. The database is the only one who knows the truth, and after each change we ask it again. The page only keeps what it needs to ask the right question.
+
+## The Why
+
+| What we get                                                | What we pay                                                    |
+| ---------------------------------------------------------- | -------------------------------------------------------------- |
+| The screen shows what is saved, not what we think is saved | One more request after each change                             |
+| Totals, sorting and dates are calculated in one place      | The new row appears a moment later                             |
+| Changes from your phone turn up on your laptop as well     | We have to deal with answers that come back in the wrong order |
+
+Our list has 50 rows and takes about 4 kB, so asking again is cheap. In a drawing program, where something changes sixty times per second, this would be a terrible idea.
+
+## Asking the Server
+
+We put everything about loading into a function of its own. A function that uses hooks is a hook as well, and its name begins with `use`:
+
+```ts:web/useExpenses.ts
+import { useEffect, useState } from "react"
+
+import type { CategoryTotal, Expense } from "../src/types.ts"
+import type { createApi } from "./api.ts"
+
+export function useExpenses(
+  api: ReturnType<typeof createApi>,
+  category: string
+) {
+  const [expenses, setExpenses] = useState<Expense[]>([])
+  const [totals, setTotals] = useState<CategoryTotal[]>([])
+  const [problem, setProblem] = useState("")
+  const [version, setVersion] = useState(0)
+
+  useEffect(() => {
+    let isCurrent = true
+    const filter: Record<string, string> = category ? { category } : {}
+
+    Promise.all([api.list(filter), api.totals()])
+      .then(([nextExpenses, nextTotals]) => {
+        if (!isCurrent) return
+        setExpenses(nextExpenses)
+        setTotals(nextTotals)
+        setProblem("")
+      })
+      .catch((error: Error) => {
+        if (isCurrent) setProblem(error.message)
+      })
+
+    return () => {
+      isCurrent = false
+    }
+  }, [api, category, version])
+
+  const refresh = () => setVersion((current) => current + 1)
+  return { expenses, totals, problem, refresh }
+}
+```
+
+The list at the end of `useEffect` is no longer empty. It says "do this again whenever one of these has changed". If you choose another category, it loads another list. `version` is a number without any meaning, we only increase it when we want the effect to run again.
+
+You might be wondering about `isCurrent`. We will take it out in a minute and see what happens.
+
+`App` becomes shorter, although it can do more:
+
+```tsx:web/App.tsx
+import { useState } from "react"
+
+import type { NewExpense } from "../src/types.ts"
+import { createApi } from "./api.ts"
+import { ExpenseForm } from "./ExpenseForm.tsx"
+import { ExpenseList } from "./ExpenseList.tsx"
+import { Totals } from "./Totals.tsx"
+import { useExpenses } from "./useExpenses.ts"
+
+const api = createApi()
+
+export function App() {
+  const [category, setCategory] = useState("")
+  const [message, setMessage] = useState("")
+  const { expenses, totals, problem, refresh } = useExpenses(api, category)
+
+  async function save(expense: NewExpense, requestId: string) {
+    await api.add(expense, requestId)
+    refresh()
+  }
+
+  async function run(work: () => Promise<unknown>) {
+    try {
+      await work()
+      setMessage("")
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Something is wrong")
+    }
+    refresh()
+  }
+
+  return (
+    <main>
+      <h1>Expenses</h1>
+      <Totals totals={totals} selected={category} onSelect={setCategory} />
+      <ExpenseForm
+        categories={totals.map((total) => total.category)}
+        onSave={save}
+      />
+      <p role="status">{problem || message}</p>
+      <ExpenseList
+        expenses={expenses}
+        onRepeat={(id) => run(() => api.repeat(id, crypto.randomUUID()))}
+        onRemove={(id) => run(() => api.remove(id))}
+      />
+    </main>
+  )
+}
+```
+
+`run` is the `try` and `catch` that we were tired of writing for each button. Press "Same again" three times now, and there are three coffees.
+
+`Totals` shows a button for each category, and choosing one filters the list:
+
+```tsx:web/Totals.tsx
+import { formatCents } from "../src/money.ts"
+import type { CategoryTotal } from "../src/types.ts"
+
+type Props = {
+  totals: CategoryTotal[]
+  selected: string
+  onSelect: (category: string) => void
+}
+
+export function Totals({ totals, selected, onSelect }: Props) {
+  const cents = totals.reduce((sum, total) => sum + total.amount_cents, 0)
+  const choices = [{ category: "", amount_cents: cents }, ...totals]
+
+  return (
+    <div role="group" aria-label="Totals">
+      {choices.map(({ category, amount_cents }) => (
+        <button
+          key={category}
+          aria-pressed={category === selected}
+          onClick={() => onSelect(category)}
+        >
+          {category || "everything"} {formatCents(amount_cents)}
+        </button>
+      ))}
+    </div>
+  )
+}
+```
+
+## The Form
+
+An input in HTML has a memory of its own, whatever you type is stored in the input. In React we usually take this memory away, and keep the value in our state. The input shows what is in the state, and typing changes the state. It is called a _controlled_ input. It sounds like a detour, and it means that there is only one truth about what is in the form.
+
+```tsx:web/ExpenseForm.tsx
+import { useState } from "react"
+import type { FormEvent } from "react"
+
+import { toCents } from "../src/money.ts"
+import type { NewExpense } from "../src/types.ts"
+
+const EMPTY = { spent_on: "", category: "", amount: "", note: "" }
+
+type Props = {
+  categories: string[]
+  onSave: (expense: NewExpense, requestId: string) => Promise<void>
+}
+
+export function ExpenseForm({ categories, onSave }: Props) {
+  const [values, setValues] = useState(EMPTY)
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID())
+  const [isSaving, setIsSaving] = useState(false)
+  const [message, setMessage] = useState("")
+
+  const change = (name: keyof typeof EMPTY) => ({
+    value: values[name],
+    onChange: (event: { target: { value: string } }) =>
+      setValues((current) => ({ ...current, [name]: event.target.value })),
+  })
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    setIsSaving(true)
+    setMessage("")
+    try {
+      const { spent_on, category, note } = values
+      const amount_cents = toCents(values.amount)
+      await onSave(
+        { spent_on, category, amount_cents, note: note || null },
+        requestId
+      )
+      setValues({ ...EMPTY, spent_on, category })
+      setRequestId(crypto.randomUUID())
+      setMessage("Saved")
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Something is wrong")
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  return (
+    <form onSubmit={submit}>
+      <label>
+        Date <input type="date" required {...change("spent_on")} />
+      </label>
+      <label>
+        Category{" "}
+        <select required {...change("category")}>
+          <option value="">Choose one</option>
+          {categories.map((category) => (
+            <option key={category}>{category}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Amount <input inputMode="decimal" required {...change("amount")} />
+      </label>
+      <label>
+        Note <input {...change("note")} />
+      </label>
+      <button disabled={isSaving}>{isSaving ? "Saving..." : "Save"}</button>
+      <p role="status">{message}</p>
+    </form>
+  )
+}
+```
+
+Several old friends are in this file. `toCents` is the function from Part II, so "about forty" is refused before it leaves the page. The request id from Part IV lives in the state, and there is a new one only after a success. After saving, the date and the category stay, because the next thing you type in is probably from the same day.
+
+Look at what is missing. There is no code that empties the inputs, and none that switches the button on and off. We change the state, and the rest follows.
+
+## Break It on Purpose
+
+Now `isCurrent`. We need a slow and unreliable network, so let the bad network from Part IV delay the lists as well. In `src/app.ts`, before the last `next()` of `loseAnswers`:
+
+```ts:src/app.ts
+  if (request.path === "/api/expenses" && request.method === "GET") {
+    setTimeout(next, Math.random() * 1500)
+    return
+  }
+```
+
+Start the server with `BAD_NETWORK=true`, delete the line `if (!isCurrent) return`, and click on coffee, and then quickly on food. Do it a few times.
+
+Sooner or later, food is selected and the list is full of coffee. We did this twenty times, and the list was wrong in nine of them. Both questions were sent in the right order, and both answers were correct. The one about coffee took longer, arrived last, and replaced the list of food. A page that shows the wrong list under the right headline is worse than an error, because nobody will notice.
+
+![The question about coffee is asked first and answered last, so the list shows coffee while food is selected](/images/course/part5/late-answer.svg "The last answer wins, not the last question")
+
+`isCurrent` is the solution. The function that an effect returns is called when the effect is no longer needed, for example, because the category has changed. It sets `isCurrent` to `false`, and when the late answer arrives, it is thrown away. Put the line back, and try to get a wrong list. You will not succeed.
+
+## Checkpoint
+
+1. With `BAD_NETWORK=true`, press "Same again" three times. After a few seconds there are three more coffees, on the screen and in the database.
+2. Click through the categories as fast as you can. The list always belongs to the one that is selected.
+3. Type "about forty" as the amount. The form explains what it wants, and everything that you have typed is still there.
+4. Save an expense while the server is stopped. After the message has appeared, start the server and press Save again. There is one new expense.
+
+## The Alternatives
+
+You could use a library for _server data_, such as _TanStack Query_. It does what `useExpenses` does and much more, it remembers answers, loads them again when you come back to the page, and shares them between components. When you have more than two or three hooks like ours, use it. You will know what it is doing for you.
+
+You could use a _state library_, such as _Redux_ or _Zustand_, which keeps the state outside of the components. It helps when many distant parts of a page need the same thing. Many projects add it on the first day and use it to store copies of the database, which brings back the problem we have just solved.
+
+You could leave the inputs _uncontrolled_, and read them with `FormData` when the form is sent, as we did in Part IV. It is less code, and faster for very large forms. You give up on reacting while somebody is typing.
+
+You could change the screen _before the server has answered_. The new coffee appears at once, and disappears again if the server refuses. It is called an _optimistic update_, and it feels wonderful. You need a plan for the case when it goes wrong, and for an amount of money we prefer to be sure.
+
+## Exercises
+
+1. **Extend.** Deleting is a single click, and there is no way back. Let the button ask "Really?" the first time, and delete the second time.
+
+<details>
+<summary>Answer</summary>
+
+Each row needs a memory of its own, so make a component for it:
+
+```tsx
+function DeleteButton({ onRemove }: { onRemove: () => void }) {
+  const [isSure, setIsSure] = useState(false)
+  const label = isSure ? "Really?" : "Delete"
+  return (
+    <button onClick={isSure ? onRemove : () => setIsSure(true)}>{label}</button>
+  )
+}
+```
+
+The state belongs to the smallest component that needs it. If you had put it into `App`, it would have to remember which row is being asked about, and every other row would be drawn again for nothing.
+
+</details>
+
+2. **Diagnose.** A colleague shows a clock that stays at 1. Why?
+
+```tsx
+useEffect(() => {
+  const timer = setInterval(() => setSeconds(seconds + 1), 1000)
+  return () => clearInterval(timer)
+}, [])
+```
+
+<details>
+<summary>Answer</summary>
+
+The effect runs once, and the function inside holds the photograph from that moment, where `seconds` is 0. So it calculates 0 plus 1 every second, for the rest of the day. `setSeconds((current) => current + 1)` does not need the photograph. The same mistake as the three coffees, only slower.
+
+</details>
+
+3. **Defend.** Someone says that asking the server after each change is wasteful, because "we know what has changed". Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Ask them who else could have changed something, another tab, a phone, or a rule on the server. Then give the price, one request of a few kilobytes. Say at which point you would agree, for instance, when the list becomes long or the connection is slow, and that you would then change the state with a function and not with a photograph.
+
+</details>
+
+## What Comes Next
+
+Everything works, and it looks like a page from 1995. In [Making It Presentable](/docs/course/part5/making-it-presentable) we do something about it, and discover that a page can work perfectly while half of its users cannot use it.

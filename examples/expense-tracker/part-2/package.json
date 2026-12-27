@@ -1,0 +1,11 @@
+{
+  "name": "expense-tracker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "migrate": "node migrate.js"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}

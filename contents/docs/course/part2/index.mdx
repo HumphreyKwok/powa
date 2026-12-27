@@ -1,15 +1,41 @@
 ---
 title: Part II - Manipulating Data
-description: This article shows course contents of The POWA Project
+description: A command-line tool that talks to your database, and the five surprises on the way there
 keywords:
   [
-    "javascript",
+    "nodejs",
+    "postgresql",
+    "command line tool",
+    "node-postgres",
     "the powa project",
     "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+At the end of Part I you had a database and one way to use it, typing SQL into a terminal. That is fine for you and for nobody else. In this part we write a program that does it for them.
+
+It sounds like the easy part, since the hard questions about the data have been answered. It is the part where most of the accidents happen, though. As soon as a program stands between a person and the data, there are two languages, two ideas of what a number is, and a gap between any two lines where the power could go out.
+
+## What You Will Have
+
+A command-line tool that adds, lists, changes, splits and deletes expenses. It is not pretty, but it is complete, and the code behind it will stay with us until the end of the course.
+
+![You type a command, the tool sends a query with the values in a separate envelope, and PostgreSQL writes to the disk](/images/course/part2/journey-of-one-expense-2.svg "The journey of one expense, part two")
+
+Compare it with the picture from Part I, there is one new stop. The tool translates what you type into something the database understands, and what the database answers into something that you understand.
+
+## Five Articles
+
+| Article                                                                           | What does not add up                                         |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| [Communicating with Datasource](/docs/course/part2/communicating_with_datasource) | The program prints the right answer and never ends           |
+| [Reading and Writing from Code](/docs/course/part2/reading-and-writing-from-code) | One more coffee for 38.00, and the total is 1,540,038.00     |
+| [Never Trust the Input](/docs/course/part2/never-trust-the-input)                 | A note of 27 characters deletes your table                   |
+| [All or Nothing](/docs/course/part2/all-or-nothing)                               | You paid 218.00, and the database says 180.00                |
+| [Changing Your Mind](/docs/course/part2/changing-your-mind)                       | The new column is in the file, and it is not in the database |
+
+## Before You Start
+
+You need the database from [A Database of Your Own](/docs/course/part1/a-database-of-your-own), and Node from the [Setup](/docs/introduction/setup) page. We write plain JavaScript in this part. If you know variables, conditions and loops, you know enough, everything else is explained when we need it.
+
+If you get lost, there is a finished copy of the tool in the [repository](https://github.com/humphreykwok/powa/tree/main/examples/expense-tracker/part-2). Try to fix your own first, you learn more from it than from copying mine.

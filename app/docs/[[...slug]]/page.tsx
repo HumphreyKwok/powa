@@ -2,7 +2,7 @@ import { notFound } from "next/navigation"
 
 import { getDocument } from "@/lib/markdown"
 import { Settings } from "@/lib/meta"
-import { PageRoutes } from "@/lib/pageroutes"
+import { isComingSoon, PageRoutes } from "@/lib/pageroutes"
 import { Typography } from "@/components/ui/typography"
 import PageBreadcrumb from "@/components/navigation/pagebreadcrumb"
 import PageNavigation from "@/components/navigation/pageNavigation"
@@ -15,6 +15,7 @@ type PageProps = {
 export default async function Pages({ params }: PageProps) {
   const { slug = [] } = await params
   const pathName = slug.join("/")
+  if (isComingSoon(`/${pathName}`)) notFound()
   let res
 
   try {

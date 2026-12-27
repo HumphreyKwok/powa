@@ -1,15 +1,290 @@
 ---
 title: Making it Alive
-description: This article shows course contents of The POWA Project
+description: It runs on the server you have set up by hand, and nobody could build a second one, not even you
 keywords:
   [
-    "javascript",
+    "docker",
+    "dockerfile",
+    "docker compose",
+    "deployment",
+    "container image",
+    "reproducible builds",
     "the powa project",
-    "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## The Problem
+
+Your application runs on a server. If the server burnt down tonight, nobody could build another one, and that includes you.
+
+Try to remember what you did in Part III. You installed Node, in some version. You created a user, copied a few files, invented a password, wrote it into two places, changed a line in a service, opened a port in a firewall, and there was something with `chmod`. It works, and the only complete description of it is the server itself.
+
+People call this a _snowflake_, because there is only one like it. Everybody is afraid of touching it. When Node needs an update, you do it on the only copy there is, while your users are watching.
+
+There is a second problem hiding behind the first one. Our application has grown since then. There is a page that has to be built, there are migrations that have to run at the right time, and six more settings to get right. Doing it by hand was tedious with ten lines, and now it is a list of steps where you will forget one of them. The last version you shipped still thinks that a coffee has no owner.
+
+## The Option
+
+We have solved this problem before, for the database. In Part I you did not install PostgreSQL, you wrote down what you wanted in `compose.yaml`, and there it was. The image contained PostgreSQL and everything it needs, down to the last library.
+
+We do the same with our own application. We put it into an _image_, together with the exact version of Node, and describe in one file how the pieces run together. The server only needs Docker, and nothing on it is special any more.
+
+## The Why
+
+| What we get                                          | What we pay                                                  |
+| ---------------------------------------------------- | ------------------------------------------------------------ |
+| What you have tested is what runs, byte by byte      | An image of a few hundred MB instead of a few files          |
+| A second server is one command away                  | One more layer to look through when something goes wrong     |
+| Going back means starting the previous image         | Somebody has to store the images and throw away the old ones |
+| The server does not have to know anything about Node | We have to update the image when Node has a security problem |
+
+The third row is worth the whole table. When a release goes wrong at six in the evening, you do not want to repair, you want to go back.
+
+## A Recipe
+
+In [Containerisation](/docs/tooling/docker/containerisation) we compared an image to a recipe that never changes. This is ours, it is called `Dockerfile`:
+
+```dockerfile:Dockerfile
+# Build the page, with all the tools
+FROM node:26 AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npx tsc && npx vite build
+
+# Keep only what the application needs
+FROM node:26-slim
+WORKDIR /app
+ENV NODE_ENV=production
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+COPY server.ts migrate.ts add-user.ts ./
+COPY src ./src
+COPY migrations ./migrations
+COPY --from=build /app/dist ./dist
+ARG VERSION=local
+ENV VERSION=$VERSION
+USER node
+CMD ["node", "server.ts"]
+```
+
+Read it like a recipe, from top to bottom. It has two parts, and each of them begins with `FROM`. The first one is a messy kitchen. It has TypeScript, Vite and all the tools, and it builds the page. The second one begins again with a small and clean image, and only takes the finished dish out of the first one, with `COPY --from=build`. The kitchen is thrown away.
+
+![The first stage has all the tools and builds the page, and only the result moves into the small image that is shipped](/images/course/part7/two-kitchens.svg "The kitchen stays at home")
+
+Three details are easy to miss. `package.json` is copied before the rest of the code, because Docker remembers each step and only repeats those after the first change. Most of the time your code has changed and your packages have not, so the slow step is skipped. `npm ci` installs exactly the versions in `package-lock.json`, where `npm install` might be creative. And `USER node` means that the program inside is not `root`, for the same reason we created a user called `tracker`.
+
+## Break It on Purpose
+
+Here is the short version that you will find in many tutorials. Do not use it, but build it once:
+
+```dockerfile
+FROM node:26
+WORKDIR /app
+COPY . .
+RUN npm install && npx vite build
+CMD ["node", "server.ts"]
+```
+
+It works. It takes 2 GB on the disk, while ours takes 0.4 GB, because it carries the whole kitchen with it. That is annoying. The other thing is dangerous. If there was a file called `.env` in your folder, then ask the image about it:
+
+```bash
+docker run --rm tracker:naive cat .env
+```
+
+`COPY . .` means everything. Your password is in the image now, and whoever gets the image has it. Deleting the file in a later step does not help, an image is a stack of layers, and the file is still in the one below. A list of things that Docker must never see belongs next to every `Dockerfile`:
+
+```text:.dockerignore
+node_modules
+dist
+.git
+.env*
+.session
+backup*
+```
+
+There is one more trap, and it only catches people with a modern Mac. Your computer has another kind of processor than most servers. The image builds, it runs at home, and on the server it says `exec format error`. Tell Docker for whom you are cooking:
+
+```bash
+docker build --platform linux/amd64 -t tracker:first .
+```
+
+## Describing the Server
+
+On the server there will be two files, and this is the first one. It is not the `compose.yaml` that you use at home:
+
+```yaml:server/compose.yaml
+name: tracker
+
+x-app: &app
+  image: ${IMAGE:?}:${TAG:?}
+  environment: &app-environment
+    HOST: 0.0.0.0
+    DATABASE_URL: postgres://powa:${DB_PASSWORD:?}@db:5432/powa
+    SECURE_COOKIE: ${SECURE_COOKIE:-true}
+  logging: &logging
+    options:
+      max-size: 10m
+      max-file: "5"
+
+services:
+  db:
+    image: postgres:19
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: powa
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?}
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: pg_isready -U powa -h 127.0.0.1
+      interval: 2s
+      retries: 30
+    logging: *logging
+
+  migrate:
+    <<: *app
+    command: node migrate.ts
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    <<: *app
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4000:4000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: >-
+        node -e "fetch('http://127.0.0.1:4000/health')
+        .then((r) => process.exit(r.ok ? 0 : 1))"
+      interval: 2s
+      retries: 15
+
+volumes:
+  db-data:
+```
+
+The interesting part is the order. The database starts, and Docker asks it every two seconds whether it is ready. Then the migrations run, with the same image as the application, so they always belong together. Only when they have succeeded, the application starts. If a migration fails, there is no new application on top of an old table.
+
+The database has no `ports` any more. Only the other containers can reach it, under the name `db`. And the application is only open to the server itself, `127.0.0.1`, because in the next article somebody else will stand at the door.
+
+The words with a dollar sign come from the second file, `.env`. It has the password in it, so it only exists on the server and never in your repository.
+
+## Two Small Promises
+
+The `healthcheck` asks our application for an address that we do not have yet. In `src/app.ts`, above everything else:
+
+```ts:src/app.ts
+  app.get("/health", async (request, response) => {
+    await pool.query("select 1")
+    response.json({ version: process.env.VERSION ?? "local" })
+  })
+```
+
+It asks the database a question, because an application without a database is not healthy. And it says which version is running, which will save you a lot of guessing.
+
+The other promise is about the end. When Docker stops a container, it says `SIGTERM`, which means "please finish", and after ten seconds it pulls the plug. Our program has never heard of it. In a container it does not react at all, so every stop takes the full ten seconds, and whoever is just saving a coffee is cut off. Add this to `server.ts`:
+
+```ts:server.ts
+// Docker says SIGTERM before it pulls the plug. Finish what has been started.
+process.on("SIGTERM", () => {
+  server.close(() => pool.end())
+})
+```
+
+`server.close` stops taking new requests and waits for the ones that are on their way. In our measurement, stopping took ten seconds without it, and a tenth of a second with it.
+
+## The First Real Release
+
+Clean up what we did by hand in Part III. The public copy was read-only, so there is nothing in it that we need:
+
+```bash
+ssh root@YOUR_SERVER
+systemctl disable --now tracker
+cd /srv/tracker && docker compose down --volumes
+rm -rf /srv/tracker/* /etc/tracker.env /etc/systemd/system/tracker.service
+cat > .env <<END
+IMAGE=tracker
+TAG=first
+DB_PASSWORD=$(openssl rand -hex 24)
+SECURE_COOKIE=false
+END
+chmod 600 .env
+exit
+```
+
+Then send the image and the description, and start it:
+
+```bash
+docker build --platform linux/amd64 -t tracker:first .
+docker save tracker:first | gzip | ssh root@YOUR_SERVER "gunzip | docker load"
+scp server/compose.yaml root@YOUR_SERVER:/srv/tracker/
+ssh root@YOUR_SERVER "cd /srv/tracker && docker compose up --detach --wait app"
+```
+
+`--wait` comes back when the application says that it is healthy, and not when it has only been started. Ask it yourself, on the server:
+
+```bash
+curl http://127.0.0.1:4000/health
+```
+
+## Checkpoint
+
+1. `docker compose ps` on the server shows two services, both of them `healthy`.
+2. `reboot`, wait for a minute, and it is still true.
+3. Now the real one. Delete everything with `docker compose down`, without `--volumes`, and bring it back with a single command. There is nothing on this server that you would have to remember.
+4. Nobody can reach it from outside, not even you. This is correct, and it is the next article.
+
+## The Alternatives
+
+You could _stay with copying files_ and let _systemd_ or _PM2_ keep it running. It uses less disk and less memory, and for one application on one server it is good enough. The server stays a snowflake, so write down every step, and try once whether the list is complete.
+
+You could use a _hosted platform_ that takes your repository and does everything in this article for you. You have built it yourself now, so you know what it does, and you can judge whether the price is fair.
+
+You could use [Kubernetes](/docs/tooling/kubernetes), which runs containers on many servers and moves them when one of them dies. It is the right answer when you have many servers. We have one, and Kubernetes alone would need more memory than our application.
+
+You could set up the server with a tool that _describes servers_, such as _Ansible_. It installs and configures everything from a file in your repository. It is a good companion for the parts that are outside of the containers, such as the firewall.
+
+## Exercises
+
+1. **Extend.** Use the image at home. Start your application with it, connected to your own database, and compare it with `node server.ts`.
+
+<details>
+<summary>Answer</summary>
+
+```bash
+docker run --rm -p 127.0.0.1:4000:4000 -e HOST=0.0.0.0 \
+  -e DATABASE_URL=postgres://powa:powa_local_only@host.docker.internal:5432/powa \
+  tracker:first
+```
+
+Inside of a container `127.0.0.1` means the container itself, you know this problem from your first server. On a Mac and on Windows, `host.docker.internal` is the name of your own computer. `HOST=0.0.0.0` is needed for the same reason.
+
+</details>
+
+2. **Diagnose.** You change one word in the page and build the image again. It takes three minutes, and your colleague needs ten seconds for the same change. In your `Dockerfile`, `COPY . .` comes before `RUN npm ci`. Why does this matter?
+
+<details>
+<summary>Answer</summary>
+
+Docker repeats every step after the first one that has changed. With your order, a changed word invalidates `COPY . .`, and everything below has to run again, including the installation of all packages. Your colleague copies `package.json` first, so the installation only depends on that file. Put the things that change rarely at the top.
+
+</details>
+
+3. **Defend.** A friend copies the files with `scp` and restarts the service, it takes them five seconds, and they think that you are exaggerating. Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Five seconds is better than your five minutes, admit it. Ask them how they would go back to yesterday's version, and how long a new server would take. Say what you pay, a larger download and another layer. If the application is a hobby and the friend is the only user, they are right, and that is a constraint as well.
+
+</details>
+
+## What Comes Next
+
+The application is alive, and it is locked in a room without a door. In [A Name and a Lock](/docs/course/part7/a-name-and-a-lock) it gets an address that people can remember, and we first watch a password travel through a café, so that you never forget why there has to be a lock.

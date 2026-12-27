@@ -20,7 +20,11 @@ function isRoute(
 }
 
 export default function SubLink(
-  props: Paths & { level: number; isSheet: boolean }
+  props: Paths & {
+    level: number
+    isSheet: boolean
+    isParentComingSoon?: boolean
+  }
 ) {
   const path = usePathname()
   const [isOpen, setIsOpen] = useState(false) //Changed it to closed by default
@@ -41,6 +45,8 @@ export default function SubLink(
   }
 
   const { title, href, items, noLink, level, isSheet } = props
+  const isParentComingSoon = props.isParentComingSoon ?? false
+  const comingSoon = isParentComingSoon || props.comingSoon === true
 
   const Comp = (
     <Anchor activeClassName="text-primary text-sm font-medium" href={href}>
@@ -48,7 +54,14 @@ export default function SubLink(
     </Anchor>
   )
 
-  const titleOrLink = !noLink ? (
+  const titleOrLink = comingSoon ? (
+    <Anchor disabled className="text-sm text-muted-foreground" href={href}>
+      {title}
+      {!isParentComingSoon && (
+        <span className="block text-xs">Coming soon</span>
+      )}
+    </Anchor>
+  ) : !noLink ? (
     isSheet ? (
       <SheetClose asChild>{Comp}</SheetClose>
     ) : (
@@ -95,6 +108,7 @@ export default function SubLink(
                 href: `${href}${innerLink.href}`,
                 level: level + 1,
                 isSheet,
+                isParentComingSoon: comingSoon,
               }
 
               return <SubLink key={modifiedItems.href} {...modifiedItems} />

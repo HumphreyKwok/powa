@@ -1,0 +1,242 @@
+---
+title: Agreeing on the Data
+description: Somebody renames one field, nothing fails, and the page says that you have spent NaN
+keywords:
+  [
+    "typescript",
+    "types",
+    "api contract",
+    "type checking",
+    "jsdoc",
+    "nodejs",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+A colleague thinks that `amount_cents` looks ugly in JavaScript and renames it to `amountCents` in the answer of the API. The server starts without a complaint, every request says `200 OK`, and your page tells you that lunch was NaN.
+
+You can be this colleague. In `src/expenses.js`, change `e.amount_cents` in the query of `listExpenses` to `e.amount_cents as "amountCents"`, restart the server, and look at your page and at `node cli.js list`. `NaN` means "not a number", it is what you get when you divide nothing by 100. Put it back when you have seen enough.
+
+Nobody made a mistake that a computer would call a mistake. The name of a field lives in the SQL, in the page and in the tool, three places that have never heard of each other. We have made an agreement about the shape of our data, and it is written down nowhere.
+
+With two programs and three routes you can keep it in your head. With ten routes you will forget something, and the person who finds it is the one who looks at the page.
+
+## The Option
+
+We write the agreement down, in a form that a computer can check. The approach is to give every value a _type_, and the product is _TypeScript_. It is JavaScript with descriptions added to it, and a program that reads all of your code and tells you where the descriptions do not fit together. It does this without running anything.
+
+We have used JavaScript until now on purpose. Types solve a problem that you only have when different pieces of code must agree with each other, and today is the first day when we have that problem.
+
+## The Why
+
+| What we get                                               | What we pay                                               |
+| --------------------------------------------------------- | --------------------------------------------------------- |
+| A renamed field is found before anybody runs it           | We have to write and maintain the descriptions            |
+| The editor knows what is inside an expense                | Error messages that take some time to learn               |
+| Changing old code is less frightening                     | One more step before we can ship                          |
+| The descriptions are always up to date, unlike a document | They are gone when the program runs, so they can be wrong |
+
+Remember the last row until the end of the article, it is the one that people forget.
+
+There used to be another price. Browsers and Node only understood JavaScript, so everything had to be translated first. Node runs TypeScript files directly by now. It simply ignores the descriptions, as if they were comments. The browser still cannot do that, which will matter in Part V.
+
+## Writing It Down
+
+Install the checker, together with the descriptions of the libraries we use:
+
+```bash
+npm install --save-dev typescript @types/node @types/pg @types/express
+```
+
+It needs a file with settings. The important line is `strict`, without it the checker is polite and lets most things pass:
+
+```json:tsconfig.json
+{
+  "compilerOptions": {
+    "target": "esnext",
+    "module": "nodenext",
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": true,
+    "skipLibCheck": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true
+  },
+  "include": ["*.ts", "src", "public"]
+}
+```
+
+And here is the agreement itself. It is the most important file of this article, and it is quite boring, as a good contract should be:
+
+```ts:src/types.ts
+// The shape of the data that travels between the server and its clients.
+export type Expense = {
+  id: number
+  spent_on: string
+  category: string
+  amount_cents: number
+  note: string | null
+}
+
+export type NewExpense = {
+  spent_on: string
+  category: string
+  amount_cents: number
+  note?: string | null
+}
+
+export type CategoryTotal = {
+  category: string
+  amount_cents: number
+}
+```
+
+`string | null` means that the note is a text or nothing, and whoever uses it has to think about both. The question mark in `note?` means that you may leave it out.
+
+## Thirty-four Complaints
+
+Now rename every `.js` file to `.ts`, except for those in `public`, and correct the endings in your imports, `"./src/db.js"` becomes `"./src/db.ts"`. Then ask the checker what it thinks about your work:
+
+```bash
+npx tsc
+```
+
+It found 34 errors in our code, which works perfectly. Do not be offended. 30 of them say `implicitly has an 'any' type`, and they only mean "you did not tell me what this is". You have to tell it:
+
+```ts:src/expenses.ts
+export async function removeExpense(id: number): Promise<void> {
+```
+
+`id` is a number, and the function promises to give back nothing. Most of the time you only have to describe what goes into a function, the checker can work out the rest. If a complaint makes no sense to you, the page about [Types](/docs/programming/typescript/types) explains how to read one. The finished files are in the [repository](https://github.com/humphreykwok/powa/tree/main/examples/expense-tracker/part-4), if you want to compare.
+
+The few errors that are left are more interesting. One of them is in `migrate.ts`:
+
+```text
+'error' is of type 'unknown'.
+```
+
+We wrote `error.message` in a `catch`, and TypeScript asks how we know that it is an error at all. In JavaScript you can throw anything, even a number. It is right, and we have never thought about it:
+
+```ts
+console.error(error instanceof Error ? error.message : error)
+```
+
+It also has an opinion about `src/input.js`, where a stranger's text comes in. We tell the truth about it, the value is `unknown`, and the checker does not let us use it before we have proved what it is. The functions we wrote in Part III do exactly that, they only have to say so:
+
+```ts:src/input.ts
+function isDate(text: unknown): text is string {
+```
+
+`text is string` means that after this check has said yes, everybody may treat it as a text.
+
+The page is a special case, because the browser does not understand types. There is a way to write them as comments, which the browser ignores and the checker reads:
+
+```js:public/page.js
+/** @import { CategoryTotal, Expense } from "../src/types.ts" */
+```
+
+```js:public/page.js
+/** @param {Expense} expense */
+function toRow({ spent_on, category, amount_cents, note }) {
+```
+
+![The server, the page and the tool all refer to the same description, and the checker compares them with it](/images/course/part4/one-agreement.svg "One agreement, three programs")
+
+When `npx tsc` has nothing more to say, start the server with `node server.ts`. No translation, no extra folder, it simply runs.
+
+## Break It on Purpose
+
+Let's give our colleague a second chance. Rename `amount_cents` to `amountCents` in the type `Expense`, and run `npx tsc`:
+
+```text
+cli.ts: Property 'amount_cents' does not exist on type 'Expense'. Did you mean 'amountCents'?
+public/page.js: Property 'amount_cents' does not exist on type 'Expense'.
+```
+
+Two places, each with a line number, before anybody has started a program. This is what we wanted.
+
+Now count again. We said that the name lives in three places, and the checker found two of them. The third one is the SQL, and nobody has complained about it. Our query still returns `amount_cents`, while the type now claims something else. To TypeScript a query is a piece of text, and it does not read it. Whenever we write `pool.query<Expense>(...)`, it is not a check, it is a claim, and the checker believes us.
+
+You can see how far this goes with an old friend. Put the name back first, then try this:
+
+```ts:lie.ts
+import { pool } from "./src/db.ts"
+
+const { rows } = await pool.query<{ total: number }>(
+  "select sum(amount_cents) as total from expenses"
+)
+console.log(rows[0].total + 3800)
+await pool.end()
+```
+
+`npx tsc` is happy, we said that the total is a number. Run it, and the millionaire is back. The driver still returns a text, and the types were gone before the program started.
+
+Types describe what you believe about your data. Inside of your own code the checker makes sure that you believe the same thing everywhere. At the border, where data comes from a database, a user or a network, somebody has to look at the real value. It is why we keep `src/input.ts`, and why the total in our API has a `::int` in its query.
+
+## Checkpoint
+
+1. `npx tsc` prints nothing.
+2. The page and `node cli.ts list` work as before.
+3. You remove the `?? ""` after the note in `cli.ts`. Does the checker complain? Then do the same in `public/page.js`, and find out why one of them matters and the other one does not.
+
+<details>
+<summary>Answer</summary>
+
+In `cli.ts` it does not complain, `console.log` accepts anything, and you will see `null` in the list. In `public/page.js` the function `element` says that it wants a text, so a note that could be `null` is refused. A checker is only as strict as the descriptions it is given.
+
+</details>
+
+Add a script to `package.json`, so that nobody has to remember the command: `npm pkg set scripts.check=tsc`. In Part VII a computer is going to run it before every release.
+
+## The Alternatives
+
+You could stay with JavaScript and _write the types as comments_ everywhere, as we did in the page. There is nothing to translate, not even for the browser, and the checker is the same. It is more to type, and it becomes hard to read once a type is complicated. Some well-known libraries do exactly this.
+
+You could _check the data while the program runs_, with a library such as _Zod_. You describe the shape once, and get both, a check for the real value and a type for the checker. It is a very good solution at the border, and for an API with many routes it is better than our handwritten `input.ts`. It costs some time for each request, and it is not needed between two functions of your own.
+
+You could describe the API in a neutral format, such as _OpenAPI_, and generate the types from it for any language. If your phone application is written in Swift, `types.ts` does not help it at all.
+
+You could _do nothing and test more_. A test that opens the page would have found the NaN, and it finds mistakes that types never see. It only checks what you have thought of, while the checker goes through everything. We will write such tests in Part VI, and keep the types.
+
+## Exercises
+
+1. **Extend.** The category is a `string` at the moment, so `coffe` is fine for the checker. Create a type that only allows the three categories we have, and use it in `NewExpense`. Is it a good idea?
+
+<details>
+<summary>Answer</summary>
+
+```ts
+type Category = "coffee" | "transport" | "food"
+```
+
+The checker now finds spelling mistakes in your own code, for example, in a test. But the list of categories is in the database, and as soon as a user can add one, the type is a lie. Use it for things that only change together with the code, such as the two columns to sort by.
+
+</details>
+
+2. **Diagnose.** A function begins with `const expense = JSON.parse(text) as Expense`. The checker is satisfied, and the program fails with `Cannot read properties of undefined`. What does `as` do?
+
+<details>
+<summary>Answer</summary>
+
+It tells the checker to be quiet. `as` does not change the value and does not look at it, it is a promise from you, just like the type of a query. Search for `as` when something is not what it claims to be. The honest way is to call it `unknown` and to check it, as `readExpense` does.
+
+</details>
+
+3. **Defend.** A colleague says that types slow everybody down and that "it works without them". Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+They are right for a script of fifty lines. Tell them about the renamed field, and ask how they would find all the places in a project that somebody else has written. Be honest that types do not replace the checks at the border, and mention that you do not have to choose between everything and nothing, comments in one file are a good start.
+
+</details>
+
+## What Comes Next
+
+Both sides agree on what they say to each other. They have not agreed on what to do when one of them does not hear the answer. In [When the Network Fails](/docs/course/part4/when-the-network-fails) you press Save once, and you will have two coffees.

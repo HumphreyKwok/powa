@@ -1,0 +1,150 @@
+---
+title: Measuring the Trade-off
+description: Two indexes made with the same command, one makes a query 360 times cheaper and the other one makes it read more
+keywords:
+  [
+    "database index",
+    "b-tree",
+    "explain analyze",
+    "query performance",
+    "trade-offs",
+    "postgresql",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+There are two indexes in this article, and they are created with exactly the same command. The first one takes a query from 1,082 pages of data down to 3. The second one makes a query read more than it did before.
+
+If you have ever been told to "just add an index" when something is slow, this article is about the word "just".
+
+Let's start with something slow. The next database has 200,000 expenses in it, about 55 years of purchases at our pace, squeezed into ten years to make it more interesting. We are looking for a single day.
+
+To see how much work a query takes, we need a unit for it. PostgreSQL stores everything in _pages_ of 8 kB, and touching a page is the basic unit of its work. If you put `explain (analyze, buffers)` in front of a query, it runs the query and reports how it was done. The line to look for starts with `Buffers`: `hit` counts the pages it found in memory, `read` counts the ones it had to fetch, and the sum of them is what we are after. Time is less reliable, it changes with your computer and with whatever else is running on it. The number of pages does not.
+
+Do the first two tasks now, write down both numbers, and leave the rest for later.
+
+<SqlExercise id="measuring-the-trade-off" />
+
+You were looking for 55 rows, and PostgreSQL had to read 1,082 pages to find them. That is the entire table, page by page from the first to the last. It has no other choice, the expenses are not in any order that it could rely on, so the day you want might be anywhere. This is called a _sequential scan_, or `Seq Scan` in the report. If the table doubles, the work doubles too.
+
+## The Option
+
+We have met the solution in the first article, it is the index at the back of the notebook. A database _index_ is a separate, sorted copy of one column, and next to each value it says where the row is. PostgreSQL offers several kinds, and the one you get by default is called a _B-tree_. The name is not important, the shape is.
+
+Think of a dictionary. To find a word you do not start from the first page, you open it somewhere, see that you have gone too far, and jump back. Because the words are sorted, every look tells you where to go next. A B-tree does this with pages. The page at the top says which dates are on which page below, and you go down one level at a time until you arrive.
+
+Go back to the box above and finish the last four tasks.
+
+## The Why
+
+You have measured this deal yourself, so there is nothing to believe this time.
+
+|                            | Without the index | With the index |
+| -------------------------- | ----------------- | -------------- |
+| Finding one day            | 1,082 pages       | 3 pages        |
+| Log written per 1,000 rows | 140 kB            | 212 kB         |
+| Space                      | 8,736 kB          | 10,160 kB      |
+
+Your numbers might differ a little, but not by much. An index exchanges space and write speed for read speed, nothing more. We read far more often than we write, so it is a good deal for us.
+
+The three pages are worth a closer look, because they stay at three for a very long time.
+
+![A search for 4 March 2020 reads the top page of the index, then one page of dates, then one page of the table](/images/course/part1/three-pages.svg "Where the three pages come from")
+
+The first page is the top of the index, the second one holds the dates around 4 March 2020, and the third one is the page of the table where those 55 expenses are. One page of the index points to a few hundred pages below it, so the table could grow a hundred times larger and the search would only take one more step.
+
+The write side is easier to understand. Every new expense now has to be written in two places, once in the table and once at the right position in the index. PostgreSQL also writes every change to a log before it touches the actual data, and the log grew by about half. You will see what this log is good for in the next article, when we pull the plug on a running database.
+
+## Break It on Purpose
+
+It would be nice if the story ended here. The next box starts with the index already in place, and we will ask it a few questions that go wrong.
+
+<SqlExercise id="when-the-index-does-not-help" />
+
+Three of the five results deserve an explanation.
+
+**The index was ignored.** You asked for everything since 2018, which is about 90% of the table. Jumping between the index and the table for almost every row would be more work than reading the table from the beginning to the end, so PostgreSQL did not bother. It compares the cost of both ways before it starts. When it ignores your index, it is usually right.
+
+**The index was hidden.** The two queries about March 2020 return exactly the same 1,705 expenses, one of them needs 1,082 pages and the other one 13. The index is sorted by date, and `to_char` turns each date into a piece of text that is not in the index. It is like looking for everyone called Peter in a phone book, the book is sorted, only not by the thing you are asking for. The rule of thumb is to leave the column alone on one side of the comparison, and do the calculation on the other side.
+
+**The index made it read more.** This is the second index from the beginning of the article. Every third expense in this table is a coffee, and there are about 185 expenses on each page, so there is some coffee on every single page. PostgreSQL still had to visit all 1,082 of them, plus 58 pages of the index to find out where the coffees are. In fairness, it might finish a little sooner because it checks fewer rows on the way. But we have not saved a single page of I/O, and we now have another 1,368 kB to store and to update with every write.
+
+The two indexes come from the same command, and the difference is in the question. An index is good at finding a few rows among many. When the answer is a large part of the table, there is nothing to skip.
+
+## Good Enough
+
+Do we need the index at all? At ten purchases a day there will be less than 20,000 expenses after five years. Without any index, that is about 109 pages, and in our measurements it took around one millisecond to read all of them. Nobody would notice. If you had a look at the execution time in the first task, you might have seen that even the slow query with 200,000 expenses only took some milliseconds.
+
+We will keep the index on the date because almost every question we ask is about a period of time, and at our pace the price is close to nothing. We will not keep the second one. If you had decided to leave both of them out until something is slow, that would be a perfectly good decision too, as long as you know how to measure when that day comes.
+
+It is the opposite order that causes trouble. Adding an index to every column "just in case" is a decision without a constraint behind it, and you pay for it with every write from the first day.
+
+## Checkpoint
+
+Fill in this table from your own results. The last column is there to check yourself, so cover it first.
+
+| Question                         | Which index?    | Expected          |
+| -------------------------------- | --------------- | ----------------- |
+| One day, no index                | None            | 1,082 pages       |
+| One day                          | On the date     | 3 pages           |
+| March 2020, written as a range   | On the date     | About 13 pages    |
+| March 2020, written with to_char | Ignored         | 1,082 pages       |
+| Everything since 2018            | Ignored         | 1,082 pages       |
+| All the coffees                  | On the category | About 1,140 pages |
+
+## The Alternatives
+
+You could _do nothing_. It is the cheapest one and it is often forgotten. As we have just calculated, it would be good enough for our expense tracker for many years.
+
+You could keep the answers in a _cache_, which is a copy of the result in memory. The second person who asks the same question gets the answer without touching the table at all. In return, the answer might be out of date, and you have to decide when to throw it away. It suits questions that many people ask in exactly the same way, such as the front page of a news site.
+
+You could _store the totals in advance_, as we discussed in the last article. It helps when you always ask for the sum and never for the rows.
+
+There are also other options within the approach we picked. A `hash` index only answers "is it equal", so it could find a day but not a month. A `brin` index does not list every row, it only remembers the first and the last value of each group of pages, and you will meet it in the first exercise.
+
+## Exercises
+
+1. **Extend.** Go to the first box, press Reset, and create this index instead. Measure its size and the search for 4 March 2020 again. When would you prefer it?
+
+```sql
+create index expenses_brin_idx on expenses using brin (spent_on);
+```
+
+<details>
+<summary>Answer</summary>
+
+The index takes 24 kB instead of 1.4 MB, it is almost sixty times smaller. The search takes about 140 pages, much worse than 3 and still much better than 1,082. It works because our expenses happen to be stored in the order of their dates, so each group of pages covers a little more than a year and the rest can be skipped. It would be useless if the dates were mixed. Consider it for a very large table that only grows at the end, such as a log.
+
+</details>
+
+2. **Diagnose.** An import that used to take ten minutes now takes forty. The code has not changed and there is not much more data than before, but over the last year the team has added nine indexes to that table. How would you find out which ones to remove?
+
+<details>
+<summary>Answer</summary>
+
+Every row of the import has to be written to the table and to all nine indexes. PostgreSQL counts how often each index has been used, so you could ask for it:
+
+```sql
+select indexrelname, idx_scan
+from pg_stat_user_indexes
+order by idx_scan;
+```
+
+The ones with zero are candidates. Be careful with the ones that enforce a rule, such as a primary key or a `unique` column, they do their job on every write even if no query reads them. It is also worth checking that the counter covers a long enough time, an index that is used once a year for the tax report looks useless in April.
+
+</details>
+
+3. **Defend.** Someone asks why you do not simply add an index to every column. Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Use your own numbers, they are the best argument you have. An index costs space and makes every write heavier, and it gives you something back only when a question asks for a few rows among many. Name one column that deserves an index and one that does not, and say how you would find out later if you were wrong.
+
+</details>
+
+## What Comes Next
+
+There are 200,000 expenses in this page now, together with everything else you have built in the last few articles. Before you move on, think about what is going to happen to them when you close the tab. The answer is in [A Database of Your Own](/docs/course/part1/a-database-of-your-own).

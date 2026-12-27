@@ -10,6 +10,8 @@ const compat = new FlatCompat({
 })
 
 const eslintConfig = [
+  // The course code has its own tools and its own settings.
+  { ignores: ["examples/**"] },
   ...compat.extends("next/core-web-vitals", "next/typescript"),
 ]
 

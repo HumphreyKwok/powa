@@ -1,0 +1,175 @@
+---
+title: Swapping a Tool
+description: The web framework is gone since Friday and no user has noticed, except for one test
+keywords:
+  [
+    "refactoring",
+    "express",
+    "node http",
+    "dependencies",
+    "regression tests",
+    "software architecture",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+On Friday afternoon you remove the web framework from your application. On Monday nobody has noticed.
+
+This course has told you from the beginning that every tool can be replaced. It is easy to write such a sentence. In real projects, people say it at the start, and three years later the framework is in every file, nobody knows what would break without it, and an old version stays for another year because everybody is afraid.
+
+So let's find out whether it is true for us. We will take Express out and put something else in its place. If this is going to take weeks, the promise was empty.
+
+## The Option
+
+The replacement is `node:http`, which has been on your computer the whole time. We wrote a server with it in Part III, before Express arrived. The approach is more important than the product: we do not change the old server. We write a second one next to it, and let the same tests decide whether it is good enough.
+
+This is only possible because the tests go through the front door. They send `DELETE /api/expenses/7` and look at the list, and they have never heard of Express.
+
+## The Why
+
+What would be a good reason to do this in real life? Not because it is fun, although it is.
+
+| What we get                                           | What we pay                                                   |
+| ----------------------------------------------------- | ------------------------------------------------------------- |
+| 64 packages less, each of them is somebody we trust   | 250 lines of our own instead of 173                           |
+| Nothing to update when Express has a security problem | Our own security problems, and nobody will tell us about them |
+| We know every line between the network and our code   | Everybody who joins has to learn our way instead of Express   |
+
+For our tracker it is not a good deal, to be honest. Express is boring, well known, and maintained by people who have seen more broken requests than we have. We will write the new server, learn from it, and keep the old one. The point is that it is a decision, and not a prison.
+
+## What Do We Have to Write
+
+Look at how much we do not have to touch. `src/expenses.ts`, `src/input.ts`, `src/users.ts` and `src/problem.ts` have never imported Express. They take values and return values. In Part III it might have looked fussy to put them into their own files, and this is the day when it pays off.
+
+![Only the thin layer that speaks HTTP is replaced, the functions behind it and the tests in front of it stay as they are](/images/course/part6/swap.svg "The part that changes is between two parts that do not")
+
+What is left is what Express has been doing for us, silently, since Part III:
+
+1. Find the right function for a method and an address, including the number in the middle
+2. Put the pieces of the body together, and turn the text into an object
+3. Send an object as JSON, with the right headers
+4. Catch every error, and answer with something
+5. Hand out the files of the page
+
+The first one is a list. The key says what is asked, and the function gives back an answer instead of writing it:
+
+```ts:src/plain.ts
+  [
+    "DELETE /api/expenses/:id",
+    async ({ user, id }) => {
+      await removeExpense(user.id, readId(id))
+      return { status: 204 }
+    },
+  ],
+```
+
+The second one is where we will have an accident in a minute:
+
+```ts
+async function readBody(request: IncomingMessage) {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of request) {
+    size += chunk.length
+    if (size > MAX_BODY_BYTES) throw new Problem(413, "That is too much")
+    chunks.push(chunk)
+  }
+  if (size === 0) return {}
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString())
+  } catch {
+    throw new Problem(400, "This is not valid JSON")
+  }
+}
+```
+
+A body arrives in pieces, so we collect them until there are no more. There has to be a limit, otherwise somebody sends us a body that never ends, and our memory is full. Express has a limit of 100 kB, did you know that? The rest of the file is in the [repository](https://github.com/humphreykwok/powa/tree/main/examples/expense-tracker/part-6/src/plain.ts), together with `server-plain.ts`, which starts it.
+
+In `tests/app.ts` there is a small door that we have not mentioned. The name of the server file comes from a setting:
+
+```bash
+SERVER_FILE=server-plain.ts npm test
+```
+
+## Break It on Purpose
+
+This time we did not have to do it on purpose. When we ran the 17 tests against the new server for the first time, 16 of them were green, and this one was red:
+
+```text
+✖ a broken request gets an answer, not a crash (6005.046583ms)
+  [TypeError: fetch failed]
+    [cause]: Error: read ECONNRESET
+```
+
+It is the test that sends a note of 200 kB. The code looks right, there is a limit, and there is a friendly message with the status 413. The message never arrives. The one who sent the request only finds out that somebody has hung up.
+
+It took a while to understand. When you leave a `for await` loop early, and `throw` does that, Node assumes that you are not interested in this request any more, and closes the connection. Our polite answer is written a moment later, to a line that is already dead.
+
+The solution is to listen until the end, and to throw away what is too much:
+
+```ts:src/plain.ts
+  // Leaving this loop early would hang up before the answer is sent, so we
+  // read until the end and throw away what is too much.
+  for await (const chunk of request) {
+    size += chunk.length
+    if (size <= MAX_BODY_BYTES) chunks.push(chunk)
+  }
+  if (size > MAX_BODY_BYTES) throw new Problem(413, "That is too much")
+```
+
+17 of 17. If you want to see it yourself, put the first version of the loop back.
+
+Think about what would have happened without this test. We would have opened the page, added a coffee, and everything would have been fine. Months later, somebody pastes a long text into the note, the page says `The server did not answer`, and nobody has any idea why. Somebody at Express had this problem many years ago and solved it for us, and we never knew. This is what is inside of the 64 packages.
+
+## Checkpoint
+
+1. `npm test` is green, and so is `SERVER_FILE=server-plain.ts npm test`.
+2. Build the page with `npx vite build`, stop the old server, start the new one with `node server-plain.ts`, and use your application for five minutes. Try to find a difference.
+3. Look at `git diff` or compare the folders. Which of the files from Part III did you have to change?
+
+The answer to the last one should be none.
+
+## The Alternatives
+
+You could _rewrite in one go_, delete the old server and write the new one in its place. For a file with 173 lines this is fine. For something larger, you will have an application that does not work for weeks, and nobody can tell you how far you are.
+
+You could _move one route at a time_. Both servers run, and something in front of them sends each address to one or the other. It is called the _strangler_ pattern, after a plant that grows around a tree until it does not need the tree any more. It is slow and safe, and the usual way for a system that cannot stop.
+
+You could _hide the tool behind a layer of your own_ on the first day, so that nothing else ever touches it. We have done it for the database, everything goes through `src/expenses.ts`. Do not do it for everything. A layer that nobody ever uses to swap something is only one more thing to read.
+
+You could _never swap anything_. It is what we are going to do here, and it is a perfectly good choice. It is better to have it as a choice.
+
+## Exercises
+
+1. **Extend.** Swap something else. Take `pg` out of `src/expenses.ts` and use an ORM, for example _Prisma_ or _Drizzle_, for `listExpenses` only. What do the tests say, and what does the SQL look like that it writes for you?
+
+<details>
+<summary>What you will probably find</summary>
+
+The list itself is quick to write, and the types are better than ours, because the tool knows your tables. Look at the date first. Some tools hand it over as a text, and others as a `Date`, and then the first test complains about a coffee that has moved to the day before, you know that story. The upsert with the request id and the split are the places where you will miss your own SQL. Both ways are fine, and now you have an opinion that is based on your own code.
+
+</details>
+
+2. **Diagnose.** A team wants to swap their database. Their tests check that `pool.query` was called with a certain text. What are these tests worth on this day?
+
+<details>
+<summary>Answer</summary>
+
+Nothing. Every one of them will be red, because the calls are different, and it does not say whether the application still works. They would have to rewrite the tests at the same time as the code, so there is nothing left that stays the same and could be trusted. A test that is supposed to protect a change has to stand outside of what is changing.
+
+</details>
+
+3. **Defend.** After this article, a colleague wants to throw out Express for good, "we have proved that we do not need it". Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+We have proved that we could, and also that we made a mistake within the first 250 lines that Express does not make. Ask which constraint would get better, and who is going to look after our own server in two years. Say what would change your mind, for instance, a serious problem in Express that nobody repairs. In that case it is an afternoon, and we know it because we have tried.
+
+</details>
+
+## What Comes Next
+
+The application is complete, it is tested, and it is still not where your users are. There is a read-only copy on a server, put there by hand, and it is several parts old. In [Part VII](/docs/course/part7) we bring it to life, give it a name and a lock, and then we make sure that we never have to do it by hand again.

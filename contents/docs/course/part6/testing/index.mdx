@@ -1,15 +1,211 @@
 ---
 title: Testing your Endpoints
-description: This article shows course contents of The POWA Project
+description: You delete the feature and its test is still green, because it only asked whether somebody has answered
 keywords:
   [
-    "javascript",
+    "api testing",
+    "integration tests",
+    "node test runner",
+    "mutation testing",
+    "authorisation tests",
+    "http",
     "the powa project",
-    "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## The Problem
+
+You remove the line that deletes an expense. The test called "deletes an expense" is still green.
+
+It looks like a perfectly reasonable test, and there are thousands like it:
+
+```ts
+test("deletes an expense", async () => {
+  const answer = await alice("DELETE", "/api/expenses/1")
+  assert.equal(answer.status, 204)
+})
+```
+
+The route still answers `204`, it only does not do anything any more. The test has asked "did you do it?", the server has said yes, and nobody went to have a look. In Part III we built an API that tells the truth. A test is there for the day when it stops doing so.
+
+## The Option
+
+We test the promise and not the answer. After each change we ask again, in the way a user would find out, does the list still show it? The approach is called _black box testing_. We send requests from outside and never look inside, not into the functions and not even into the database.
+
+As in the last article, we use the test runner that comes with Node, and `fetch`.
+
+## The Why
+
+| What we get                                           | What we pay                                        |
+| ----------------------------------------------------- | -------------------------------------------------- |
+| A test can only pass when the feature works           | Two or three requests for each test instead of one |
+| The tests say nothing about the code inside           | We cannot check something that no request can show |
+| Every user of the API is protected, not only our page | A few lines of preparation for each test           |
+
+How much is it worth to look twice? We tried it. We wrote eight friendly tests, one for each route, that only check the status, and compared them with the tests of this article. Then we broke the application in ten different ways, one at a time, and counted who noticed.
+
+| What we broke                           | Only the status | Looking twice |
+| --------------------------------------- | --------------- | ------------- |
+| Deleting does nothing                   | -               | found         |
+| Anybody may delete anything             | -               | found         |
+| Everybody sees everything               | -               | found         |
+| A change saves one cent more            | found           | found         |
+| The oldest expense comes first          | -               | found         |
+| Every page of the list is the first one | -               | found         |
+| A split creates money                   | -               | found         |
+| The request id is ignored               | -               | found         |
+| A split that has failed is saved        | -               | found         |
+| A script can read the cookie            | -               | found         |
+
+One against ten, and the one was an accident, the wrong cent happened to confuse a later test. All eight friendly tests were green in the other nine cases.
+
+## The Front Door
+
+Every test needs a running server and somebody who is logged in. We write this once, in `tests/app.ts`. It starts `server.ts` as a program of its own, waits for the line that says where it is listening, and gives us a function for sending requests:
+
+```ts:tests/app.ts
+  const createClient =
+    (cookie = ""): Client =>
+    async (method, path, body, { headers = {}, raw } = {}) => {
+      const response = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers: { "Content-Type": "application/json", cookie, ...headers },
+        body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
+      })
+      const text = await response.text()
+      return {
+        status: response.status,
+        body: text ? JSON.parse(text) : null,
+        headers: response.headers,
+      }
+    }
+```
+
+Take the complete file from the [repository](https://github.com/humphreykwok/powa/tree/main/examples/expense-tracker/part-6/tests), together with `database.ts` and `setup.ts`. They also create a database, and that is the subject of the next article. For now it is enough to know that each file with tests begins with an empty list, and two users called Alice and Bob.
+
+There is one change in `server.ts`. With `PORT=0` the system picks a port that is free, so a test never collides with the server that you have been running since this morning.
+
+## Tests That Look Twice
+
+```ts:tests/expenses.test.ts
+before(async () => {
+  app = await startApp()
+  alice = await app.login("alice@example.com")
+  bob = await app.login("bob@example.com")
+})
+
+after(() => app.stop())
+```
+
+Two small helpers make the tests readable. `add` saves a coffee and returns its number, and `find` looks for a number in the list. With them, the test for deleting becomes this:
+
+```ts:tests/expenses.test.ts
+test("a deleted expense is gone, and only this one", async () => {
+  const [id, other] = [await add(alice), await add(alice)]
+  const first = await alice("DELETE", `/api/expenses/${id}`)
+  assert.equal(first.status, 204)
+  assert.equal(await find(alice, id), undefined)
+  assert.ok(await find(alice, other))
+
+  const second = await alice("DELETE", `/api/expenses/${id}`)
+  assert.equal(second.status, 404)
+})
+```
+
+"And only this one" is the part that people forget. A function that deletes everything would pass all the other lines. If you remember the coffee table from Part I, you know that this is not far-fetched.
+
+The most important test of the whole application is about Bob:
+
+```ts:tests/expenses.test.ts
+test("nobody can touch the expenses of somebody else", async () => {
+  const id = await add(alice)
+  const path = `/api/expenses/${id}`
+  const amount = { amount_cents: 1 }
+  const split = { amount_cents: 1, category: "food" }
+
+  assert.equal(await find(bob, id), undefined)
+  assert.equal((await bob("PATCH", path, amount)).status, 404)
+  assert.equal((await bob("DELETE", path)).status, 404)
+  assert.equal((await bob("POST", `${path}/again`)).status, 404)
+  assert.equal((await bob("POST", `${path}/split`, split)).status, 400)
+  assert.deepEqual(await find(alice, id), { id, ...COFFEE })
+})
+```
+
+Bob tries every door, and in the last line we ask Alice whether her coffee is still exactly as she left it. When you add a new route, add it here first. It is the test that would have saved many companies a very unpleasant letter to their customers.
+
+The rest of the file is a list of our fears from the last article, together with some old friends: two requests with the same request id at the same moment, a split that asks for too much, JSON that ends in the middle, and a page from somewhere else.
+
+![The tests send requests to a real server with a real database, and ask again to see whether the promise was kept](/images/course/part6/front-door.svg "Ask, and then ask again")
+
+Add the command to `package.json`, and run it:
+
+```bash
+npm pkg set scripts.test="node --test --test-global-setup=tests/setup.ts tests/*.test.ts"
+npm test
+```
+
+## Break It on Purpose
+
+There should be 17 green lines. According to the rule from the last article they have not proved anything yet, so break something. Go to `src/expenses.ts` and remove `and user_id = $2` from the `delete`, or `on conflict` from the `insert`. Run the tests, read the message, and put it back.
+
+Try to find a change that breaks the application and that no test notices. It is a surprisingly good game for two people. There are some, for example, what happens when a session has expired? Each one that you find is a decision, you either write a test, or you say aloud that you can live with it.
+
+Computers can play this game as well, it is called _mutation testing_. A tool such as _Stryker_ makes hundreds of small changes, and reports those that nobody has noticed. It is slow, and it answers the question that coverage only pretends to answer.
+
+## Checkpoint
+
+1. `npm test` shows 17 passes and no failure.
+2. You have made each of these fail once: the test about Bob, the one about the request id, and the one about the split.
+3. You have found at least one change that nobody notices.
+
+## The Alternatives
+
+You could _look into the database_ after each request instead of asking the API again. It finds more, for example, a row that is there and that no route shows. In return, your tests know the names of your tables, and they fail when you rename a column although no user would notice.
+
+You could _call the functions directly_, `addExpense` and `listExpenses`, with a real database and without HTTP. It is a little faster, and it skips the part where the mistakes about users and statuses are made.
+
+You could _compare with a recording_. The first run stores all the answers, and later runs complain about any difference. It is quick to write, and it only knows that something has changed, not whether it is wrong. After the tenth false alarm people stop reading them.
+
+You could _test the contract_ and nothing else. If the page and the API are made by two teams, a tool can check on both sides that they keep to the same description. It is what our `types.ts` does for a single team.
+
+## Exercises
+
+1. **Extend.** Write a test for a session that has expired. You cannot wait for 30 days.
+
+<details>
+<summary>Answer</summary>
+
+From outside it is not possible, no request can change the date. You have to open the black box a little. One way is a setting for the length of a session, `SESSION_DAYS` from the environment, and a server that is started with a value of 0. Another one is to change the row in the test database. The first one keeps the tests honest, and it adds a setting that somebody could get wrong one day. This is why some things remain without a test.
+
+</details>
+
+2. **Diagnose.** This test is always green, whatever you do to the server. Why?
+
+```ts
+test("the list is not empty", () => {
+  alice("GET", "/api/expenses").then(({ body }) => {
+    assert.ok(body.length > 0)
+  })
+})
+```
+
+<details>
+<summary>Answer</summary>
+
+Nobody waits for the answer. The function starts a request and returns at once, so the test is over before there is anything to check. It needs `async` and `await`. It is the most common way to write a test that cannot fail, and you would have noticed it at once if you had tried to see it in red.
+
+</details>
+
+3. **Defend.** A colleague says that checking the status is enough, because "if the server says 204, it is deleted". Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Remove the line that deletes, and run their test, it is hard to argue with green. Then mention the numbers, one of ten against ten of ten, for one more request per test. Be fair, a check of the status is much better than nothing, and for a route that changes nothing it may be all you need.
+
+</details>
+
+## What Comes Next
+
+We have ignored a question. Our tests save coffees, delete them and count them, so in which database do they do this? In [A Database for Tests](/docs/course/part6/a-database-for-tests) a test is green, you run it again without changing anything, and it is red.

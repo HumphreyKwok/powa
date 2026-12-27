@@ -1,0 +1,232 @@
+---
+title: When the Network Fails
+description: You press Save once and have two coffees, because nobody can tell a lost question from a lost answer
+keywords:
+  [
+    "idempotency",
+    "retries",
+    "timeouts",
+    "exponential backoff",
+    "distributed systems",
+    "fetch",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+You are on a train, you press Save, and nothing happens. After a while you press it again. When you are back in the office, there are two coffees in your list, and you only had one.
+
+There is no train in your terminal, so we have to build a bad network ourselves. This piece of the server does its job, saves the expense, and then loses every second answer:
+
+```ts:src/app.ts
+// Saves the expense and then loses every second answer, like a bad connection.
+let posts = 0
+function loseAnswers(request: Request, response: Response, next: NextFunction) {
+  if (request.method === "POST" && posts++ % 2 === 0) {
+    response.json = () => {
+      request.socket.destroy()
+      return response
+    }
+  }
+  next()
+}
+```
+
+Use it only when we ask for it. Add `badNetwork` next to `readOnly` in `createApp`, write `if (badNetwork) app.use(loseAnswers)` below the line for `readOnly`, and pass `badNetwork: process.env.BAD_NETWORK === "true"` in `server.ts`. Then start it:
+
+```bash
+BAD_NETWORK=true node server.ts
+```
+
+On Windows, use `$env:BAD_NETWORK="true"; node server.ts` in PowerShell.
+
+Open the page, add a coffee and press Save. It says `Failed to fetch`. You do what everybody does and press it once more. `Saved`, and there are two of them.
+
+Think about what the page knows in this moment. It has sent something, and it has not heard back. Perhaps the question got lost on the way, and nothing was saved. Perhaps the question arrived, the coffee was saved, and only the answer got lost. From where the page is standing, the two look exactly the same, and it is not a weakness of our code. No program in the world can tell them apart.
+
+![A lost question and a lost answer look the same to the page, although the coffee was saved in only one of them](/images/course/part4/lost-answer.svg "Two different accidents, one silence")
+
+If it does not try again, a coffee might be missing. If it does try again, there might be two.
+
+## The Option
+
+If we cannot find out what happened, we have to make it not matter. The idea is that asking twice should have the same effect as asking once. The word for it is _idempotent_, and most of our API already is. Reading a list twice is harmless, deleting number 7 twice still leaves you without number 7, and setting an amount to 40.00 twice makes it 40.00.
+
+Adding is the exception, every `POST` creates something new. So we give each expense a random number before it leaves the page, a _request id_. If the server sees the same number again, it knows that this is the same coffee and not another one. Now the page may repeat itself as often as it likes.
+
+Around it we put two smaller things: a limit on how long we wait, and some patience between the attempts.
+
+## The Why
+
+| What we get                                          | What we pay                                             |
+| ---------------------------------------------------- | ------------------------------------------------------- |
+| One press is one expense, however bad the network is | One more column, with an index on every write           |
+| Short problems disappear before anybody sees them    | When it really is broken, the user hears about it later |
+| Nobody waits forever                                 | We have to decide how long is too long                  |
+| The page can repeat without asking                   | A server in trouble gets even more requests             |
+
+For us a wrong number is worse than a slow one, and a doubled expense is a wrong number. If we were counting page views, none of this would be worth a column.
+
+## Recognising a Request
+
+It begins in the database, because that is the only place where "exactly once" can be enforced:
+
+```sql:migrations/004_add_request_id.sql
+alter table expenses add column request_id uuid unique;
+```
+
+A _UUID_ is a random number that is so long that nobody will ever pick the same one twice. `unique` does the rest. The old expenses have no request id, and that is fine, `unique` does not mind if a value is missing.
+
+Run `node migrate.ts`, and teach `addExpense` about it:
+
+```ts:src/expenses.ts
+// The same request id always leads to the same expense, however often it comes.
+export async function addExpense(
+  { spent_on, amount_cents, category, note }: NewExpense,
+  requestId: string | null = null
+): Promise<number> {
+  const { rows } = await pool.query<{ id: number }>(
+    `insert into expenses (spent_on, amount_cents, note, category_id, request_id)
+     select $1, $2, $3, id, $5 from categories where name = $4
+     on conflict (request_id) do update set request_id = excluded.request_id
+     returning id`,
+    [spent_on, amount_cents, note ?? null, category, requestId]
+  )
+  const [added] = rows
+  if (!added) throw new Problem(400, `There is no category "${category}"`)
+  return added.id
+}
+```
+
+`on conflict` says what to do when the rule is broken, instead of failing. We replace the request id with itself, which changes nothing. It looks silly, and it has a purpose, because `returning id` only returns rows that were touched. The second request gets the number of the first coffee, and it never finds out that it was the second.
+
+You might be tempted to look first whether the request id exists, and to insert only if it does not. You have seen in Part II what happens between reading and writing. Two attempts could arrive at the same moment, and both would find nothing.
+
+The request id travels in a header with the name `Idempotency-Key`, which is what many payment companies use for the same purpose:
+
+```ts:src/app.ts
+  app.post("/api/expenses", async (request, response) => {
+    const requestId = readRequestId(request.get("Idempotency-Key"))
+    const id = await addExpense(readExpense(request.body), requestId)
+    response.status(201).location(`/api/expenses/${id}`).json({ id })
+  })
+```
+
+`readRequestId` in `src/input.ts` checks that it is a UUID, or `null` if there is none. It comes from a stranger, like everything else.
+
+## Being Patient
+
+On the other side, the only file that calls `fetch` learns to repeat itself:
+
+```js:public/api.js
+async function fetchPatiently(url, options, attempts) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const signal = AbortSignal.timeout(TIMEOUT_MS)
+      const response = await fetch(url, { ...options, signal })
+      if (response.status < 500 || attempt === attempts) return response
+    } catch {
+      if (attempt === attempts)
+        throw new ApiError(0, "The server did not answer")
+    }
+    await sleep(500 * 2 ** (attempt - 1) + Math.random() * 200)
+  }
+}
+```
+
+There are three decisions in these few lines, and each of them answers a question.
+
+**How long do we wait?** Five seconds, `TIMEOUT_MS` is 5000. If you do not decide, somebody else has decided for you. We asked `fetch` in Node to talk to a server that never answers, and it gave up after five minutes. Your user will not wait that long.
+
+**What do we repeat?** Only a silence, or an answer that begins with 5. A `400` means that our question was wrong, and it will not become better by asking again.
+
+**How long do we pause?** Half a second, then a whole one, and so on. If the server is in trouble because too many people are asking, the worst thing we could do is to ask faster. The random part is there because all the pages have lost the server at the same moment, and without it they would all come back at the same moment as well.
+
+`send` uses it instead of `fetch`, and it is careful with `POST`:
+
+```js:public/api.js
+    // Sending a POST again is only safe when the server can recognise it.
+    const attempts = method === "POST" && !requestId ? 1 : MAX_ATTEMPTS
+```
+
+`MAX_ATTEMPTS` is 3, and when there is a request id, it is sent along with `headers.set("Idempotency-Key", requestId)`. The last piece is the page. Where is the request id created?
+
+```js:public/page.js
+let requestId = crypto.randomUUID()
+```
+
+```js:public/page.js
+    await api.add(expense, requestId)
+    requestId = crypto.randomUUID()
+```
+
+There is a new one only after the old one has been a success. If you press Save, get an error, and press it again, it is still the same coffee, so it has to be the same number. If you created it inside of `add`, every press would be a new coffee, and all of this work would be for nothing.
+
+## Break It on Purpose
+
+Start the server with `BAD_NETWORK=true` again, and add a coffee in the page. It takes about half a second longer than usual, then it says `Saved`, and there is one coffee. Open the network tab, there were two requests with the same `Idempotency-Key`, and the first one has failed. The user has not seen any of it.
+
+Now look at the button for "same again" from the exercises of this part. It is a `POST` without a request id, so it does not repeat itself, and with the bad network you get an error although the coffee was bought. It is safe, and not very nice. You know what to do about it, and it is a good exercise.
+
+<Note title="On a server without HTTPS" type="note">
+  `crypto.randomUUID` only exists in pages that were loaded in a safe way, over
+  HTTPS or from your own computer. On `http://YOUR_SERVER:4000` the page would
+  fail with an error. Our public copy is read-only for now, and it will have
+  HTTPS before anybody is allowed to write.
+</Note>
+
+## Checkpoint
+
+With `BAD_NETWORK=true`, add three expenses in the page and one with `node cli.ts add 11 food 2027-04-03 once`. There should be exactly four new rows. You can prove it, no request id appears twice:
+
+```bash
+docker compose exec db psql -U powa -c "select id, note, request_id from expenses order by id desc limit 5"
+```
+
+Then stop the server completely and press Save. After a few seconds the page says `The server did not answer`. It has tried three times, and it has not lost what you typed.
+
+## The Alternatives
+
+You could _disable the button_ while the request is on its way. You should do it anyway, it stops an impatient finger. It does not help with a lost answer, since the user is allowed to press again after an error, and they will.
+
+You could _never repeat_, and tell the user the truth: "we do not know whether it was saved, please check your list". For a program that sends money and cannot recognise a request, it is the only responsible choice.
+
+You could _look for duplicates_ on the server, for example, the same amount in the same category within one minute. It needs no request id, and one day somebody really buys two coffees.
+
+You could _save it on the phone first_ and send it when the network is back. The user never waits, and it even works in a tunnel. In return, there are now two copies of the data that can disagree, and you have to decide who is right. It is a wonderful experience and a lot of work.
+
+You could put _a queue_ between the two sides, a program whose job is to keep messages until they have been dealt with. Large systems do it all the time. Most queues promise to deliver a message at least once, so sooner or later you will need a request id there as well.
+
+## Exercises
+
+1. **Extend.** Make "same again" safe to repeat.
+
+<details>
+<summary>Answer</summary>
+
+`repeatExpense` gets a second parameter and writes it into `request_id`, with the same `on conflict` as in `addExpense`. The route reads the header, and `api.repeat(id, requestId)` passes it on. The interesting question is where the page creates the number. One for each click, before the first attempt, since two clicks on this button really mean two coffees.
+
+</details>
+
+2. **Diagnose.** A user deletes an expense on a bad connection, and the page says `There is no expense 7`. The expense is gone, as it should be. Why is there an error, and what would you change?
+
+<details>
+<summary>Answer</summary>
+
+The first attempt deleted it and the answer was lost. The second one found nothing and got an honest `404`. The effect is right, only the message is wrong. In `api.js`, `remove` could treat a `404` as a success, because the user wanted it to be gone, and it is gone. Do not change the server for this, a `404` is still the right answer for someone who asks for it the first time.
+
+</details>
+
+3. **Defend.** A colleague says that the network in your office has never failed, so this is a waste of time. Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Your users are not in your office. Mention that the network is only one way to lose an answer, a restart of the server in the wrong second does the same, and you are planning to restart it with every release. Then talk about the price, one column and thirty lines, and name a feature where you would not bother.
+
+</details>
+
+## What Comes Next
+
+The page is honest and patient now, and its code is getting out of hand. Every change on the screen is something we have to remember to do by hand. In Part V we forget one of them, and the number on the screen is wrong although the database is right. Continue with [Building Frontend](/docs/course/part5).

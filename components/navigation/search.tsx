@@ -22,6 +22,7 @@ interface Document {
   title?: string
   href?: string
   spacer?: boolean
+  comingSoon?: boolean
   items?: Document[]
 }
 
@@ -82,7 +83,7 @@ export default function Search() {
     }
 
     return documents.flatMap((doc) => {
-      if ("spacer" in doc && doc.spacer) {
+      if (("spacer" in doc && doc.spacer) || doc.comingSoon) {
         return []
       }
 

@@ -1,15 +1,110 @@
 ---
 title: JavaScript
-description: This article shows course contents of The POWA Project
+description: A language that would rather give you a strange answer than no answer, and how to live with it
 keywords:
   [
     "javascript",
+    "type coercion",
+    "references",
+    "equality",
     "the powa project",
     "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## The Problem
+
+Sort three numbers in JavaScript, and it says that 10 comes before 9.
+
+```js
+const numbers = [10, 9, 1]
+numbers.sort() // [1, 10, 9]
+```
+
+There is no error, and it is not a bug either. `sort` compares its values as text unless you tell it otherwise, and as a text "10" comes before "9", just as "apple" comes before "b". You have to say what you mean:
+
+```js
+numbers.sort((a, b) => a - b) // [1, 9, 10]
+```
+
+JavaScript was designed in ten days in 1995, to put small effects on web pages. It was meant for people who were not programmers, so it tries very hard not to complain. If something makes no sense, it finds an answer anyway. It was a friendly decision for a page with a blinking title, and a dangerous one for a page with your money on it.
+
+## The Option
+
+For the browser there is hardly a choice, JavaScript is the only language that all of them understand. For the server there are many, and we use JavaScript there as well.
+
+## The Why
+
+| What we get                                            | What we pay                                          |
+| ------------------------------------------------------ | ---------------------------------------------------- |
+| One language for the browser, the server and the tools | It was not designed for any of the last two          |
+| A library for nearly everything                        | Somebody has to choose between ten of them           |
+| It never breaks old pages                              | Its mistakes from 1995 will be there for ever        |
+| You can start without any setup                        | It stays silent where other languages would stop you |
+
+The [constraint](/docs/introduction/tradeoffs) that decides it for us is that one person has to learn and maintain everything. One language is less than two.
+
+## Values That Change Their Shape
+
+When you combine two values of a different kind, JavaScript turns one of them into the other. You have met this in Part II, where one more coffee made you a millionaire:
+
+```js
+"15400" + 3800 // "154003800"
+"15400" - 3800 // 11600
+```
+
+The plus sign has two jobs, adding numbers and joining text, and if one side is a text it joins. The minus sign has only one job, so it turns the text into a number. The rule is consistent, and nobody can remember it under pressure. Convert values yourself at the border, with `Number(...)` or `String(...)`, and you never have to think about it again.
+
+Comparing with two equal signs does the same trick, with results that would be funny if they were not in somebody's code:
+
+```js
+0 == "" // true
+0 == "0" // true
+"" == "0" // false
+```
+
+Three equal signs compare without changing anything. Use `===` and `!==`, always, with a single exception: `value == null` is a short way to ask whether something is `null` or `undefined`.
+
+## Nothing, Twice
+
+There are two ways to say that there is no value. `undefined` means that nobody has ever set it, for instance, a field that does not exist. `null` means that somebody has said "there is nothing here". A database only knows the second one.
+
+`NaN`, "not a number", is what you get from a calculation that has failed. It has a talent for spreading, everything you calculate with it becomes `NaN` as well, and it is not even equal to itself. If you see it on a page, look for a field with a wrong name, as in Part IV.
+
+## Names Point to Things
+
+This is the part that is worth your time, because it explains more strange bugs than everything above. A variable with an object does not contain the object, it points to it.
+
+```js
+const lunch = { name: "noodles", amount_cents: 6500 }
+const dinner = lunch
+dinner.amount_cents = 1
+
+lunch.amount_cents // 1
+```
+
+There was only ever one object, with two names on it. `const` does not protect you, it only says that the name will not point to anything else. It is also the reason why two objects with the same content are not equal, `{} === {}` is `false`, because they are two different things that happen to look the same.
+
+![Two names point to one object, so a change through one of them is visible through the other](/images/programming/two-names-one-object.svg "Copying a name does not copy the thing")
+
+If you want a second object, you have to make a copy:
+
+```js
+const dinner = { ...lunch, amount_cents: 8000 }
+```
+
+It is the reason why we never change the state in React, and why we return new lists instead of changing old ones. When nobody changes an object, it does not matter how many names it has.
+
+The copy only goes one level deep, by the way. If `lunch` contained a list, both copies would share this list. `structuredClone(lunch)` copies everything.
+
+## The Alternatives
+
+On the server you could use _Python_, _Go_, _Java_, _C#_ and many others. Most of them would have complained about the text plus the number. You would have two languages in one project, which is quite normal in a team where different people look after the two halves.
+
+In the browser, some languages can be translated into _WebAssembly_, a format that every browser runs. It is excellent for heavy calculations, such as editing a video, or for the PostgreSQL that runs in Part I of this course. For showing a list it is a long way around.
+
+_TypeScript_ is not really an alternative, it is JavaScript with somebody who reads along and complains. We move to it in Part IV.
+
+## What Comes Next
+
+The language has changed a lot since 1995, mostly for the better. The parts that you will see in this course are in [ES6 Syntax](/docs/programming/javascript/es6).

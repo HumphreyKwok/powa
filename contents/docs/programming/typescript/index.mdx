@@ -1,15 +1,77 @@
 ---
 title: TypeScript
-description: This article shows course contents of The POWA Project
+description: Why anybody would write more code than necessary, and what the additional code cannot do
 keywords:
   [
+    "typescript",
+    "static typing",
+    "type checking",
     "javascript",
     "the powa project",
     "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## The Problem
+
+You rename a field, and nothing happens. The program starts, the tests that you have are green, and three weeks later somebody asks why there is a `NaN` on their invoice.
+
+JavaScript only finds out that something does not fit when it gets there, and it gets there when a user does. Until then the mistake is sitting in the code like a missing step in a dark staircase. The larger the project, the more of these steps there are, and the more people are walking around in it.
+
+## The Option
+
+We could describe what each value looks like, and let a program check the whole code for contradictions before anybody runs it. The approach is called _static typing_, and _TypeScript_ is the option for JavaScript. It is the same language with descriptions added:
+
+```ts
+export function formatCents(cents: number): string {
+  return (cents / 100).toFixed(2)
+}
+```
+
+The two words behind the colons are all that is new. If somebody calls `formatCents("38")`, the editor draws a red line below it, before the file has even been saved.
+
+## The Why
+
+| What we get                                         | What we pay                                            |
+| --------------------------------------------------- | ------------------------------------------------------ |
+| Contradictions are found in the editor              | More to write, and more to read                        |
+| Renaming something shows every place that needs it  | Error messages that can be longer than your function   |
+| The editor can suggest what is possible             | Libraries need descriptions as well, not all have them |
+| The descriptions are checked, so they are never old | They do not exist when the program is running          |
+
+It becomes a good deal as soon as two pieces of code have to agree and are not on the same screen. That is why this course begins with JavaScript and changes in [Part IV](/docs/course/part4/agreeing-on-the-data), on the day when the page and the server have to mean the same thing by an expense.
+
+## What It Does Not Do
+
+TypeScript is a reader and not a guard. It reads your code, compares your claims with each other, and then all the descriptions are removed. What is left is plain JavaScript, with everything that this means.
+
+```ts
+const expense = JSON.parse(text) as Expense
+```
+
+Nobody has looked into the text. You have claimed that it is an expense, and TypeScript believes you from here on. The same is true for the answer of a server and for the result of a query. Where data comes in from outside, you have to look at the real value yourself, as we do in `src/input.ts`.
+
+## How to Run It
+
+There are two separate jobs, and it helps to keep them apart.
+
+| Job                                  | Who does it                                                  |
+| ------------------------------------ | ------------------------------------------------------------ |
+| Removing the descriptions, to run it | Node does it on its own, Vite does it for the browser        |
+| Checking whether they are true       | `npx tsc`, your editor, and the pipeline before each release |
+
+This surprises people. A program full of type errors starts without any complaint, because Node only removes the descriptions and does not read them. If nobody runs `npx tsc`, you have the work and not the benefit.
+
+## The Alternatives
+
+You could write the descriptions _as comments_, in a format called _JSDoc_. The same checker reads them, and the files stay plain JavaScript that every browser can run. We do this with the page in Part IV. It is a good choice for a small library, and tiring for a large application.
+
+You could rely on _tests_ alone. They find mistakes that no type can describe, such as a wrong total. They only look where you have looked, though, while the checker looks everywhere.
+
+You could use a language that was _designed with types_, such as _Go_, _Rust_ or _C#_. Their types are stricter, and they still exist when the program is running. For the browser you would have to translate them.
+
+You could _leave it out_. For a script with fifty lines, written today and deleted tomorrow, it is the right decision.
+
+## What Comes Next
+
+The descriptions can do a lot more than `number` and `string`. The part that is worth knowing is in [Types](/docs/programming/typescript/types), beginning with a value that is only sometimes there.

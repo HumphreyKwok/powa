@@ -1,0 +1,234 @@
+---
+title: Changing Your Mind
+description: The new column is in schema.sql and not in the database, so we build a small migration tool
+keywords:
+  [
+    "database migrations",
+    "schema changes",
+    "alter table",
+    "versioning",
+    "postgresql",
+    "nodejs",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+You add a column to `schema.sql`, restart the database, and nothing happens. The file says that every expense has a `paid_with`, the database says that there is no such column, and nobody reports an error.
+
+You have met this one in the exercises of Part I. PostgreSQL only reads the file when it starts with an empty volume. So the file does not describe your database, it describes how the database looked on the day it was born. Every database has a different birthday. Yours is a few days old, the one of your colleague was created this morning, and the one on the server will be older than both of them. After a few months nobody knows which one looks like what.
+
+You could delete the volume and start again, and lose your data. For the tables of an application that people use, this is not an option at all. We need a way to bring any database, whatever its age, to the same shape, and to keep what is in it.
+
+The first obstacle comes sooner than you think. Try to add a column that cannot be empty to a table that is already full:
+
+<SqlExercise id="changing-a-full-table" />
+
+The rule was fine, and the old rows were in the way. They have no value for the new column, so they break the rule before anybody had a chance to follow it. The solution takes three steps, let it be empty, fill it, then forbid it. If you do this by hand on your own computer, will you remember all three of them, in the right order, when you do it on the server next week?
+
+## The Option
+
+A _migration_ is a file with SQL that takes the database from one version to the next. The files are numbered, they are kept in your repository next to the code, and each of them runs exactly once in every database. The database itself remembers which ones it has seen.
+
+There are good tools for this, and we are going to write our own. It takes about forty lines, and once you have seen them you know what every other tool is doing.
+
+## The Why
+
+| What we get                                         | What we pay                                                  |
+| --------------------------------------------------- | ------------------------------------------------------------ |
+| Every database ends up with the same shape          | Even a small change needs a file, a number and a run         |
+| The history of the tables is in Git, with the code  | You can never edit an old file, only add a new one           |
+| A new colleague creates everything with one command | The current shape is spread over many files                  |
+| A failed change leaves nothing behind               | Going back means writing another migration, there is no undo |
+
+The deal is better the more databases you have. We have one today, and by the end of the course there will be three: yours, one for the tests, and one on the server.
+
+## A Small Migration Tool
+
+Create a folder called `migrations`. The first file is the `schema.sql` you already have, with the three categories at the end because the application cannot work without them:
+
+```sql:migrations/001_create_tables.sql
+create table categories (
+  id int generated always as identity primary key,
+  name text not null unique
+);
+
+create table expenses (
+  id int generated always as identity primary key,
+  spent_on date not null,
+  amount_cents int not null check (amount_cents > 0),
+  note text,
+  category_id int not null references categories (id)
+);
+
+create index expenses_spent_on_idx on expenses (spent_on);
+
+insert into categories (name) values ('coffee'), ('transport'), ('food');
+```
+
+The second one is our new column. We want to know how an expense was paid, and for the old ones we do not know, so we say so:
+
+```sql:migrations/002_add_paid_with.sql
+alter table expenses add column paid_with text;
+
+update expenses set paid_with = 'unknown';
+
+alter table expenses
+  alter column paid_with set not null,
+  alter column paid_with set default 'unknown',
+  add check (paid_with in ('cash', 'card', 'unknown'));
+```
+
+And this is the tool. Read it from top to bottom, there is nothing in it that you have not seen in the last few articles:
+
+```js:migrate.js
+import { readdir, readFile } from "node:fs/promises"
+
+import { pool, transaction } from "./src/db.js"
+
+const FOLDER = new URL("./migrations/", import.meta.url)
+
+async function migrate() {
+  await pool.query(
+    `create table if not exists migrations (
+       name text primary key,
+       applied_at timestamptz not null default now()
+     )`
+  )
+  const { rows } = await pool.query("select name from migrations")
+  const applied = new Set(rows.map((row) => row.name))
+
+  const files = (await readdir(FOLDER)).filter((file) => file.endsWith(".sql"))
+  const waiting = files.sort().filter((file) => !applied.has(file))
+
+  for (const file of waiting) {
+    const sql = await readFile(new URL(file, FOLDER), "utf8")
+    await transaction(async (client) => {
+      await client.query(sql)
+      await client.query("insert into migrations (name) values ($1)", [file])
+    })
+    console.log(`Applied ${file}`)
+  }
+  if (waiting.length === 0) console.log("Nothing to do")
+}
+
+try {
+  await migrate()
+} catch (error) {
+  console.error(error.message)
+  process.exitCode = 1
+} finally {
+  await pool.end()
+}
+```
+
+It asks the database which files it has seen, looks at which files exist, and runs the difference in order. The important part is the transaction. The change and the note that says "this change was made" are saved together, so the list can never disagree with the tables.
+
+![The files on the left are compared with the list inside the database, and only the missing one runs](/images/course/part2/migrations.svg "The database remembers what it has seen")
+
+## An Old Database
+
+Run it with `node migrate.js`. It fails:
+
+```text
+relation "categories" already exists
+```
+
+Your database was created by `schema.sql`, before there was a list. The tool finds the list empty, so it starts from the first file, and those tables are already there. This happens in every project that starts to use migrations later than on the first day. The answer is to tell the database the truth, that it has seen the first file already:
+
+```bash
+docker compose exec db psql -U powa -c "insert into migrations (name) values ('001_create_tables.sql')"
+node migrate.js
+node migrate.js
+```
+
+The first run says `Applied 002_add_paid_with.sql`, and the second one says `Nothing to do`. Your expenses are all still there, and they know how they were paid, or at least they admit that they do not know.
+
+From now on the migrations create the tables, so take the two lines with `docker-entrypoint-initdb.d` out of your `compose.yaml` and delete `schema.sql`. If there are two places that describe the same thing, one of them is wrong.
+
+## Break It on Purpose
+
+What if a migration fails halfway? Create a third file with a mistake in the second statement:
+
+```sql:migrations/003_broken.sql
+create table shops (
+  id int generated always as identity primary key,
+  name text not null unique
+);
+
+insert into shop (name) values ('Starbucks');
+```
+
+Run `node migrate.js`. It tells you that `shop` does not exist. Now the interesting question, is there a table called `shops`?
+
+```bash
+docker compose exec db psql -U powa -c "\dt"
+```
+
+There is not. The first statement was correct and it did run, and then the transaction took it back together with everything else. You can correct the spelling and run the tool again, without cleaning up anything.
+
+This is less common than you might think. PostgreSQL can roll back almost any change to its tables, while _MySQL_, for example, saves each `create table` at once, whatever happens afterwards. A migration that fails halfway leaves half a migration there, and you have to find out by hand where it stopped. When you choose a database, nobody tells you about this on the first page.
+
+Delete `003_broken.sql` before you continue.
+
+## Checkpoint
+
+The real test for migrations is an empty database. Make a copy of your data if you want to keep it, then delete everything and build it again from the files.
+
+```bash
+docker compose down --volumes
+docker compose up -d
+node migrate.js
+node cli.js add 38 coffee 2027-04-02
+node cli.js list
+```
+
+You should see two lines that begin with `Applied`, and one coffee. If this works on your computer, it will work on the computer of your colleague and on the server, and you never have to explain to anybody how to create your tables.
+
+## The Alternatives
+
+You could _use an existing tool_. _node-pg-migrate_, _Flyway_ and the migration part of _Prisma_ all do what ours does, and more. They can lock the database so that two people do not migrate at the same time, they notice when somebody has edited an old file, and some of them write the SQL for you. For a team, one of them is usually the better choice. Ours is good enough to understand the idea, and small enough to read in a minute.
+
+You could write _files that can run again and again_, with `create table if not exists` everywhere. It is comfortable for the first few changes. It fails silently as soon as a table exists with a different shape, because "exists" is all it checks.
+
+You could _change the database by hand_ and write down what you did. It is quick, and it works until the day when you do it on the wrong database, or forget the third step.
+
+You could _choose a database without a fixed shape_. In a document database nobody has to add a column. Old and new records live side by side, and every program that reads them has to know all the shapes that ever existed. The migration did not go away, it moved into the code.
+
+## Exercises
+
+1. **Extend.** Write a real third migration. In Part I you found out that "Coffee" and "coffee" could both be added as categories. Forbid it for every database, now and in the future.
+
+<details>
+<summary>Answer</summary>
+
+```sql:migrations/003_category_names_ignore_case.sql
+create unique index categories_lower_name_idx on categories (lower(name));
+```
+
+If your table already contained both of them, the migration would fail and tell you so. In that case it needs another step before this one, which moves the expenses to one of the two categories and deletes the other one.
+
+</details>
+
+2. **Diagnose.** Your colleague finds a mistake in `002_add_paid_with.sql`, corrects it, and commits the file. It works on their computer. On yours the mistake is still there, although you have pulled the change and run `node migrate.js`. Why?
+
+<details>
+<summary>Answer</summary>
+
+Your database has seen a file with this name, so it never runs again, no matter what is inside. It worked for your colleague because they started with an empty database. An applied migration is history, and you correct history by writing a new one, `003_correct_paid_with.sql`. Good tools store a fingerprint of each file and complain when it has changed.
+
+</details>
+
+3. **Defend.** A colleague wants to delete the database and create it again whenever the tables change, "because it is only test data". Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+They are right as long as it is true, and for the first week of a project it is good enough. It stops being true on the day the first real expense is saved, and nobody announces that day. Say that the habit is cheap to start early, and that every run on your own computer is a rehearsal for the one on the server.
+
+</details>
+
+## What Comes Next
+
+You have a tool that records expenses, refuses nonsense, survives an attack and a crash, and can change its own tables. It has one limitation, it only works in a terminal on this computer. In Part III the same functions move behind a web server, and we begin with a browser that shows a page although there is no web server at all. Continue with [Building Backend](/docs/course/part3).

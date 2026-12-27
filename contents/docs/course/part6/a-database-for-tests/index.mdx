@@ -1,0 +1,176 @@
+---
+title: A Database for Tests
+description: The test is green, you run it again without a single change, and it is red
+keywords:
+  [
+    "test database",
+    "test isolation",
+    "flaky tests",
+    "postgresql templates",
+    "test data",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+A test is green. You run it again, without changing a single letter, and it is red.
+
+```ts
+test("a new expense is in the list", async () => {
+  await alice("POST", "/api/expenses", COFFEE)
+  const { body } = await alice("GET", "/api/expenses")
+  assert.equal(body.length, 1)
+})
+```
+
+If this test uses the database on your computer, it works exactly once. The second time there is the coffee from the first time, and the list has two. You could write "one more than before". Then you run two files at the same time, they add coffees at the same moment, and it fails on some days and not on others.
+
+A test like this is called _flaky_, and it does more damage than no test at all. The first time you investigate for an hour. The fifth time you say "oh, that one", and run it again. By then it could be telling you the truth, and nobody would listen.
+
+There is a worse version of the same problem. To make sure that a test begins with an empty list, somebody writes `delete from expenses` at the beginning. It is a good idea until the day when the address of the database is the wrong one.
+
+## The Option
+
+A test has to know what the world looks like when it begins. The simplest way to know this is to create the world. Each file with tests gets a database of its own, fresh and empty, and throws it away at the end.
+
+It sounds expensive, and it is not. PostgreSQL can copy a whole database, and it does this by copying files, without looking at what is inside. We prepare one database with all the tables and two users, and use it as a _template_.
+
+## The Why
+
+| What we get                                          | What we pay                                           |
+| ---------------------------------------------------- | ----------------------------------------------------- |
+| Every run begins in the same world                   | A PostgreSQL has to run wherever the tests run        |
+| Files can run at the same time and never meet        | About 40 ms for each file                             |
+| The tests use the same database product as the users | It is slower than something in memory                 |
+| Your own expenses are never touched                  | Some code that has nothing to do with the application |
+
+We have measured the second row. Creating a database from the template takes about 40 milliseconds. Building the same one from the beginning, with all migrations and two users, takes about a second, most of it for the two passwords that are slow on purpose. We pay that second once, and not for each file.
+
+![One template with all tables and two users is copied for each test file, and the copies are thrown away afterwards](/images/course/part6/template-database.svg "Build it once, copy it often")
+
+## The World Before the Tests
+
+This file only knows how to talk to PostgreSQL as somebody who may create databases:
+
+```ts:tests/database.ts
+// The server that holds the test databases. The tests never touch any database
+// they have not created themselves, so your own expenses are safe.
+const SERVER_URL =
+  process.env.TEST_DATABASE_SERVER ??
+  "postgres://powa:powa_local_only@127.0.0.1:5432"
+
+export const TEMPLATE = "powa_test_template"
+
+export const urlOf = (name: string) => `${SERVER_URL}/${name}`
+```
+
+Before the first test, Node runs `globalSetup`, because we have asked for it with `--test-global-setup`:
+
+```ts:tests/setup.ts
+// Runs once before all tests: one database with all tables and two users.
+export async function globalSetup() {
+  await runAsAdmin(
+    `drop database if exists ${TEMPLATE} with (force)`,
+    `create database ${TEMPLATE}`
+  )
+  const env = { ...process.env, DATABASE_URL: urlOf(TEMPLATE) }
+  execFileSync(process.execPath, ["migrate.ts"], { env })
+  for (const email of ["alice@example.com", "bob@example.com"]) {
+    const input = `${PASSWORD}\n`
+    execFileSync(process.execPath, ["add-user.ts", email], { env, input })
+  }
+}
+```
+
+Look at how the tables are created. We do not have a second description of them for the tests, we run the same `migrate.ts` that runs on the server. So every run of the tests is also a test for the migrations. If somebody writes one that does not work on an empty database, everything is red within a second.
+
+Then each file asks for its own copy:
+
+```ts:tests/app.ts
+  const name = `powa_test_${randomBytes(6).toString("hex")}`
+  await runAsAdmin(`create database ${name} template ${TEMPLATE}`)
+```
+
+The name is random, so two files never pick the same one, not even when a colleague runs the tests on the same server. When the file is done, `stop` ends the server and drops the database.
+
+Within one file, the tests share a database. It is a compromise. They run one after another, and each of them creates the expenses it needs and only looks at those. Look at the test for the split, it compares the total before and after, and does not care how many coffees the other tests have left behind.
+
+## Break It on Purpose
+
+Now the accident that you do not want to have. Imagine a test that empties the table first, and reads `DATABASE_URL` like the rest of the application:
+
+```ts
+before(async () => {
+  await pool.query("delete from expenses")
+})
+```
+
+On your computer `DATABASE_URL` is not set, so it uses the default, and that is your own expense tracker. You run the tests, they are green, and three months of coffee are gone. If you had set the address of the real server in this terminal an hour ago to look something up, it would have been the expenses of your users.
+
+You do not have to run it to believe it. This has happened to companies that you know, usually to somebody careful, at the end of a long day.
+
+A note in the documentation does not prevent it. What helps is to make it impossible. Our tests never ask for the address of an existing database. They only know a server, they create every database themselves, and the name begins with `powa_test_`. There is no setting that you could get wrong in such a way that your own data is deleted. When something is dangerous, do not write a warning, change the design until the mistake cannot be made.
+
+## Checkpoint
+
+1. Run `npm test` three times in a row. It is green three times.
+2. Run it in two terminals at the same moment. The first thing that both of them do is to build the template, so one of them might complain. Is this a problem for you? What would you change?
+3. `node cli.ts total` shows the same number before and after.
+4. Nothing is left behind:
+
+```bash
+docker compose exec db psql -U powa -c "select datname from pg_database"
+```
+
+<details>
+<summary>What about the second one?</summary>
+
+The template has a fixed name, so two runs at the same time fight for it. You could add something random to its name as well, and pass it on to the tests. For one person with one computer it is good enough as it is. In Part VII the tests run on a machine that is created only for them, so they are alone there too.
+
+</details>
+
+## The Alternatives
+
+You could wrap each test into _a transaction and roll it back_ at the end. It is the fastest way, and nothing is ever saved. It only works if the test and the application use the same connection, and our server is a separate program. It also changes what you test, a `commit` that never happens cannot fail.
+
+You could _empty all tables_ before each test. It is simple and rather fast, and only one test can run at a time. You also have to be very sure about the address of the database.
+
+You could use _PostgreSQL inside the test itself_. The exercises in Part I run in your browser with _PGlite_, which is a real PostgreSQL that has been translated so it runs without a server. It starts quickly and there is nothing to clean up. It only allows one connection at a time, and some of our tests are about what happens when there are two.
+
+You could use _another database_ that is easier to start, such as SQLite, only for the tests. Please do not. You would find out that your application works on a database that none of your users will ever have, and `on conflict`, the dates and the locks are slightly different there.
+
+You could use _a stand-in_. We have met him in the first article of this part, he says yes to everything.
+
+## Exercises
+
+1. **Extend.** Alice begins with an empty list. For some tests it would be nice to have the eight expenses from Part I. Where would you put them?
+
+<details>
+<summary>Answer</summary>
+
+There are two places. If you add them to the template, every test has them, and some day a test will depend on there being exactly eight, without saying so. If you write a function `addMarch(client)` and call it in the tests that need it, you can read in each test what it depends on. The second one is a few lines more, and it is the one you will be grateful for in a year.
+
+</details>
+
+2. **Diagnose.** The tests are green on your computer and red on the one of your colleague, who has just joined. The error says `could not open extension control file`. A migration contains `create extension`. What is different?
+
+<details>
+<summary>Answer</summary>
+
+The PostgreSQL itself. Your colleague has probably installed one directly or uses another image, so it does not include this extension, or it is another version. The tests have done you a favour, because the server could have been the next one to be surprised. Write the version down in one place, our `compose.yaml`, and use the same one everywhere.
+
+</details>
+
+3. **Defend.** Someone wants to run the tests against the real database, "because only then do we know that it works with real data". Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+There is a true wish in it, real data is messier than anything you make up. Say what a single wrong `delete` would cost, and that tests are written by people at the end of a long day. Offer something better, a copy of the structure with invented data that is just as messy, such as O'Brien, an empty note and an expense of a single cent.
+
+</details>
+
+## What Comes Next
+
+Our tests know nothing about the code, they only know what the application has promised. It is time to use that. In [Swapping a Tool](/docs/course/part6/swapping-a-tool) we take out the whole web framework, and see if anybody notices.

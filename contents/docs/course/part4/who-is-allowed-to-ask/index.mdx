@@ -1,0 +1,228 @@
+---
+title: Who Is Allowed to Ask
+description: The browser says that it has blocked the request, and the expense was saved anyway
+keywords:
+  [
+    "cors",
+    "same-origin policy",
+    "csrf",
+    "sec-fetch-site",
+    "browser security",
+    "http",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+Your browser says that it has blocked a request. The error is red, it is long, and it is very clear. The expense was saved anyway.
+
+We need something to save first. Buying the same coffee again is so common that it deserves its own address, so add this to `src/expenses.js`, together with a route in `src/app.js`:
+
+```js:src/expenses.js
+// Buys the same thing again, today.
+export async function repeatExpense(id) {
+  const { rows } = await pool.query(
+    `insert into expenses (spent_on, amount_cents, note, category_id)
+     select current_date, amount_cents, note, category_id
+     from expenses where id = $1
+     returning id`,
+    [id]
+  )
+  if (rows.length === 0) throw new Problem(404, `There is no expense ${id}`)
+  return rows[0].id
+}
+```
+
+```js:src/app.js
+app.post("/api/expenses/:id/again", async (request, response) => {
+  const id = await repeatExpense(readId(request.params.id))
+  response.status(201).location(`/api/expenses/${id}`).json({ id })
+})
+```
+
+Now we need a page that is not ours. Save this file as `stranger.html` in an empty folder, and serve it on another port with `npx serve -l 8080`:
+
+```html:stranger.html
+<!doctype html>
+<button>You have won a prize</button>
+<script>
+  document.querySelector("button").addEventListener("click", async () => {
+    await fetch("http://127.0.0.1:4000/api/expenses/1/again", {
+      method: "POST",
+    })
+  })
+</script>
+```
+
+Open `http://127.0.0.1:8080/stranger.html` with the console of your browser next to it, and take your prize. The console turns red:
+
+```text
+Access to fetch at 'http://127.0.0.1:4000/api/expenses/1/again' from origin
+'http://127.0.0.1:8080' has been blocked by CORS policy: No
+'Access-Control-Allow-Origin' header is present on the requested resource.
+```
+
+Then run `node cli.js list`. There is a new coffee, with today's date.
+
+## What Has Been Blocked
+
+The message is one of the most misunderstood ones on the web, so let's read it slowly. An _origin_ is the first part of an address: the protocol, the name and the port. `http://127.0.0.1:8080` and `http://127.0.0.1:4000` have different ports, so they are two different origins, even though both of them are your own computer.
+
+Every browser follows the _same-origin policy_. A page may only read answers from its own origin. Without this rule, any website you visit could quietly ask your bank for the balance, since your browser is logged in there, and read the answer.
+
+Read it again: the page may not read the answer. Nobody said that the question is not asked. The browser sent our `POST`, the server did its work and answered `201`, and then the browser refused to hand the answer over to the page. The prize was a coffee, and the page does not know whether you got it.
+
+`curl` never had this problem, and neither has your tool. The rule protects people who use a browser from the pages they visit. It does not protect your server from anybody.
+
+![The question passes through, the server saves the expense, and the browser keeps the answer away from the page](/images/course/part4/blocked-answer.svg "The answer is blocked, the question is not")
+
+## The Option
+
+There are two separate questions in this story, and they are often mixed up.
+
+1. Our own page is on another origin, how can it read the answers?
+2. A stranger's page sends us requests, how do we stop it?
+
+For the first one, we choose not to have the problem. Our page is served by the same server as the API, so there is only one origin and the browser has nothing to complain about. For the second one, we ask the browser where a request comes from, and refuse to change anything for strangers.
+
+## The Why
+
+| What we get                                                       | What we pay                                                     |
+| ----------------------------------------------------------------- | --------------------------------------------------------------- |
+| No CORS headers to configure, and none to get wrong               | The page and the API have to live at the same address           |
+| No extra trip before each request                                 | Moving the page to another service later is more work           |
+| Strangers cannot change anything through the browser of our users | Another check that every write has to pass                      |
+| Login cookies will work without special settings                  | A public API for other people's pages would need another answer |
+
+Our constraint is simple. There is one application, with one page, and nobody else has a reason to call the API from a browser.
+
+## Refusing Strangers
+
+Modern browsers add a line to every request that says where it comes from. It is called `Sec-Fetch-Site`, and a page cannot change it, because the browser writes it and not the script. If it says `same-origin`, the request comes from our own page.
+
+```js:src/app.js
+// A browser says where a request comes from, and a page cannot lie about it.
+function refuseStrangers(request, response, next) {
+  const isRead = ["GET", "HEAD"].includes(request.method)
+  const site = request.get("Sec-Fetch-Site") ?? "same-origin"
+  if (isRead || site === "same-origin") return next()
+  throw new Problem(403, "Only our own page may change something")
+}
+```
+
+Use it before `express.json()`:
+
+```js:src/app.js
+app.use(refuseStrangers)
+```
+
+Restart the server, and take the prize again. The console shows the same red error as before. The difference is in your list, there is no new coffee.
+
+You might have noticed that a request without the line is let through. `curl` and our tool do not send it, and that is fine. They are not somebody's browser, so nobody can trick them into anything. Of course they could lie as well, whoever controls the program can write any line they want. This check protects your users from other pages. To keep out people who come on purpose, you need a login, and that is a job for Part V.
+
+There is one catch. Browsers only send this line when the connection is trustworthy, which means HTTPS, or your own computer. It is one more reason to be quick about HTTPS in Part VII.
+
+## Break It on Purpose
+
+Let the stranger try something more ambitious. Change the request in `stranger.html` so that it sends a body with a proper type:
+
+```js
+await fetch("http://127.0.0.1:4000/api/expenses", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    spent_on: "2027-04-02",
+    amount_cents: 1,
+    category: "food",
+  }),
+})
+```
+
+Look at the network tab this time. There is a request that you did not write, with the method `OPTIONS`, and yours was never sent.
+
+This is called a _preflight_. A form in an old HTML page could always send a simple `POST` to any address, that has been possible since the nineties and the browsers cannot take it back. JSON, `DELETE` and `PATCH` are newer, and no form could ever send them, so for these the browser is careful. It asks the server first, "a page from 8080 would like to send you some JSON, is that all right?" Our server does not know what the question means, and no permission is a no.
+
+So most of our API was protected by accident, because it expects JSON. The button for the same coffee has no body, looks like one of those old forms, and went straight through. Security that works by accident is a bad thing to rely on, since the next harmless change might remove it.
+
+## If You Do Need Another Origin
+
+One day your page might live at `app.example.com` and your API at `api.example.com`. Then the server has to give the permission, with a few headers:
+
+```js
+app.use((request, response, next) => {
+  response.set("Access-Control-Allow-Origin", "https://app.example.com")
+  response.set("Access-Control-Allow-Headers", "Content-Type")
+  response.set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE")
+  if (request.method === "OPTIONS") return response.status(204).end()
+  next()
+})
+```
+
+This is what _CORS_ stands for, _Cross-Origin Resource Sharing_. It is not a wall, it is a door in the wall. If you search for the error message, the first answer will tell you to write `*` as the allowed origin, and the message will indeed disappear. You have just told every page in the world that it may read your answers. For a public weather service this is right, for your expenses it is not.
+
+## Checkpoint
+
+Fill in the table, then check each one with the network tab.
+
+| The request                                | Does it reach the server? | Can the page read the answer? |
+| ------------------------------------------ | ------------------------- | ----------------------------- |
+| Our own page asks for the totals           |                           |                               |
+| The stranger asks for the totals           |                           |                               |
+| The stranger sends a `POST` without a body |                           |                               |
+| The stranger sends a `POST` with JSON      |                           |                               |
+| `curl` asks for the totals                 |                           |                               |
+
+<details>
+<summary>Answer</summary>
+
+Our own page: yes and yes. The stranger asks for the totals: yes, and no. The stranger without a body: yes, it is our new check that refuses it, and no. The stranger with JSON: no, only the preflight arrives. For `curl` it is yes, and there is no page, so nobody forbids anything.
+
+</details>
+
+## The Alternatives
+
+You could _allow the other origin with CORS_, as shown above. It is the right choice when the page and the API are run by different teams or different companies. You pay with an extra trip for many requests, although the browser remembers the answer for a while, and with headers that have to be exactly right.
+
+You could put _a proxy in front of both_. One server takes all requests, sends `/api` to one program and everything else to another, and the browser believes that there is only one origin. This is how most larger applications do it, and Nginx will do it for us in Part VII.
+
+You could protect the writes with a _CSRF token_, a secret that the server puts into each page and expects back with each change. It works in every browser ever made, and it was the usual way for twenty years. The line from the browser that we use does the same job with less work, and it needs a browser from the last few years.
+
+## Exercises
+
+1. **Extend.** Add the button for "same again" to each row of your own page, and make sure that it still works with `refuseStrangers` in place.
+
+<details>
+<summary>Answer</summary>
+
+In `public/api.js`:
+
+```js
+repeat: (id) => send("POST", `/expenses/${id}/again`),
+```
+
+The button is the same as the one for deleting, with `api.repeat(id)`. It works because your page comes from the same origin, and you can see `Sec-Fetch-Site: same-origin` among the request headers in the network tab.
+
+</details>
+
+2. **Diagnose.** The page of a colleague runs on port 5173 and the API on port 4000. In the network tab the request has the status `200`, and the answer is empty. The console mentions CORS. They say that the backend must be broken. Is it?
+
+<details>
+<summary>Answer</summary>
+
+The backend is fine, the status proves that it has answered. The browser refuses to show the answer to a page from another origin. Do not add a `*` to the server just because of the development setup. A small proxy on port 5173 that forwards `/api` to port 4000 makes the problem disappear, and it looks like the real thing. We will do this in the next part.
+
+</details>
+
+3. **Defend.** A colleague wants to turn off the check "because the browser blocks other pages anyway, I have seen the error". Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Show them the coffee that was saved behind the red message, it is the fastest argument. Then separate the two things, the browser protects the answer, and somebody has to protect the action. Say what it costs, a few lines on the server and nothing for the user. If they still are not convinced, ask what "delete my account" would look like as a `POST` without a body.
+
+</details>
+
+## What Comes Next
+
+The page and the server are allowed to talk to each other. It does not mean that they are talking about the same thing. In [Agreeing on the Data](/docs/course/part4/agreeing-on-the-data) somebody renames one field, all the lights stay green, and your page says that you have spent NaN.

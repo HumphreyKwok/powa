@@ -1,0 +1,52 @@
+name: tracker
+
+x-app: &app
+  image: ${IMAGE:?}:${TAG:?}
+  environment: &app-environment
+    HOST: 0.0.0.0
+    DATABASE_URL: postgres://powa:${DB_PASSWORD:?}@db:5432/powa
+    SECURE_COOKIE: ${SECURE_COOKIE:-true}
+  logging: &logging
+    options:
+      max-size: 10m
+      max-file: "5"
+
+services:
+  db:
+    image: postgres:19
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: powa
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?}
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: pg_isready -U powa -h 127.0.0.1
+      interval: 2s
+      retries: 30
+    logging: *logging
+
+  migrate:
+    <<: *app
+    command: node migrate.ts
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    <<: *app
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4000:4000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: >-
+        node -e "fetch('http://127.0.0.1:4000/health')
+        .then((r) => process.exit(r.ok ? 0 : 1))"
+      interval: 2s
+      retries: 15
+
+volumes:
+  db-data:

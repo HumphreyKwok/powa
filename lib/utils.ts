@@ -3,7 +3,7 @@ import { clsx, type ClassValue } from "clsx"
 import sanitizeHtml from "sanitize-html"
 import { twMerge } from "tailwind-merge"
 
-import { Paths } from "@/lib/pageroutes"
+import { isComingSoon, Paths } from "@/lib/pageroutes"
 
 export type search = {
   title: string
@@ -36,6 +36,8 @@ function memoize<T extends (...args: any[]) => any>(fn: T): T {
     return result
   }) as T
 }
+
+const searchablePages = searchData.filter(({ slug }) => !isComingSoon(slug))
 
 const memoizedSearchMatch = memoize(searchMatch)
 const memoizedCleanMdxContent = memoize(cleanMdxContent)
@@ -291,7 +293,7 @@ export function advanceSearch(query: string) {
 
   if (queryWords.length === 0) return []
 
-  const chunks = chunkArray(searchData, 100)
+  const chunks = chunkArray(searchablePages, 100)
 
   const results = chunks.flatMap((chunk) =>
     chunk

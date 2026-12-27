@@ -1,15 +1,261 @@
 ---
 title: The Old-fashioned React
-description: This article shows course contents of The POWA Project
+description: The number on the screen is wrong and the database is right, because we have to remember everything the page shows
 keywords:
   [
-    "javascript",
+    "react",
+    "vite",
+    "components",
+    "state",
+    "declarative ui",
+    "frontend",
     "the powa project",
-    "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## The Problem
+
+Your page says that you have spent 460.50. Add up the list below it and you get 422.50. The database agrees with the list, and your page has been lying since you deleted a coffee.
+
+This is how it happens. In the exercises of Part IV you added a button that deletes an expense and then loads everything again. Loading the whole list for a single row feels like a waste, so one afternoon somebody improves it. In `public/page.js`, replace `await refresh()` in the handler of the delete button:
+
+```js
+await api.remove(id)
+row.remove()
+```
+
+It is faster, and it looks right, because the row is gone. Now look at the total. Nobody has told it. There are two places on the page that depend on the same data, we have changed one of them by hand, and forgot the other one.
+
+You could add another line for the total. Then somebody shows the number of expenses in the title, and a small chart next to it, and each action has to know about every place on the screen. With five actions and five places there are twenty-five lines to remember, and the page does not complain when one of them is missing.
+
+## The Option
+
+We stop changing the page. Instead we write a function that describes how the page looks for any given data, and when the data changes, we call it again. Somebody else compares the new description with the screen and corrects the differences.
+
+This approach is called _declarative_, and you know it already. In Part I you told PostgreSQL what you wanted and never how to find it. The option we pick is _React_, which is the most widely used library of its kind. We use it in the old-fashioned way, as a library in the browser that talks to our own API, without a framework around it.
+
+## The Why
+
+| What we get                                             | What we pay                                                      |
+| ------------------------------------------------------- | ---------------------------------------------------------------- |
+| The screen always follows from the data                 | We have to think about what the data is, before we draw anything |
+| A piece of the page can be written once and used again  | The browser does not understand it, so there is a build step     |
+| Text is a text by default, a note cannot run any script | The user downloads React before they see the first expense       |
+| Most frontend jobs, libraries and answers are about it  | The rules are different from the rest of JavaScript              |
+
+Let's be honest about the third row. Our handwritten page needed about 5 kB of JavaScript. The page at the end of this article needs about 220 kB, or 69 when it is compressed, and nearly all of it is React. For a page that shows a list, this is a bad deal. It becomes a good one when there are many places that depend on the same data, and we are going there.
+
+![Changing the page by hand needs a line for each action and each place, while React draws every place from the same state](/images/course/part5/state-to-screen.svg "From many arrows to one direction")
+
+## Setting It Up
+
+React uses a mixture of JavaScript and HTML that no browser understands, so somebody has to translate it. _Vite_ does this. While you work, it is a small server that translates each file when the browser asks for it. When you ship, it turns everything into a few small files.
+
+```bash
+npm install react react-dom
+npm install --save-dev vite @vitejs/plugin-react @types/react @types/react-dom
+```
+
+```ts:vite.config.ts
+import react from "@vitejs/plugin-react"
+import { defineConfig } from "vite"
+
+export default defineConfig({
+  root: "web",
+  plugins: [react()],
+  build: { outDir: "../dist", emptyOutDir: true },
+  server: { proxy: { "/api": "http://127.0.0.1:4000" } },
+})
+```
+
+The last line saves us from the red message of Part IV. The page comes from port 5173 while you work, and the API is on port 4000. Vite forwards everything that begins with `/api`, so the browser only ever sees one origin.
+
+Create a folder called `web`, move `public/api.js` to `web/api.ts`, and delete the rest of `public`. In `tsconfig.json`, replace `public` with `web`, add `"jsx": "react-jsx"`, and add `"vite/client"` to the types. Correct the import in `cli.ts`, and in `src/app.ts` the server hands out `dist` instead of `public` from now on. The new page is almost empty:
+
+```html:web/index.html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Expenses</title>
+    <script type="module" src="/main.tsx"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
+```
+
+```tsx:web/main.tsx
+import { StrictMode } from "react"
+import { createRoot } from "react-dom/client"
+
+import { App } from "./App.tsx"
+
+const root = document.getElementById("root")
+if (!root) throw new Error("The page has no element called root")
+
+createRoot(root).render(
+  <StrictMode>
+    <App />
+  </StrictMode>
+)
+```
+
+## Components
+
+A _component_ is a function that takes some data and returns a description of a piece of the page. This one describes the list:
+
+```tsx:web/ExpenseList.tsx
+import { formatCents } from "../src/money.ts"
+import type { Expense } from "../src/types.ts"
+
+type Props = {
+  expenses: Expense[]
+  onRemove: (id: number) => void
+}
+
+export function ExpenseList({ expenses, onRemove }: Props) {
+  if (expenses.length === 0) return <p>Nothing here yet.</p>
+
+  return (
+    <ul>
+      {expenses.map(({ id, spent_on, category, amount_cents, note }) => (
+        <li key={id}>
+          {spent_on} {category} {formatCents(amount_cents)} {note}
+          <button onClick={() => onRemove(id)}>Delete</button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+```
+
+It looks like HTML, and it is called _JSX_. Everything between curly brackets is ordinary JavaScript. Notice that we use `formatCents` and the type `Expense` from the server, there is only one of each in the whole project. The `key` tells React which row is which, so it can recognise a row that has moved. The id from the database is perfect for this.
+
+`expenses` and `onRemove` are the _props_, they come from whoever uses the component. The list does not know where the expenses come from, or what happens when you delete one. It only knows how to show them.
+
+Somebody has to own the data, and in our case it is the component at the top:
+
+```tsx:web/App.tsx
+import { useEffect, useState } from "react"
+
+import { formatCents } from "../src/money.ts"
+import type { Expense } from "../src/types.ts"
+import { createApi } from "./api.ts"
+import { ExpenseList } from "./ExpenseList.tsx"
+
+const api = createApi()
+
+export function App() {
+  const [expenses, setExpenses] = useState<Expense[]>([])
+
+  useEffect(() => {
+    api.list().then(setExpenses)
+  }, [])
+
+  async function remove(id: number) {
+    await api.remove(id)
+    setExpenses(expenses.filter((expense) => expense.id !== id))
+  }
+
+  const cents = expenses.reduce((sum, e) => sum + e.amount_cents, 0)
+
+  return (
+    <main>
+      <h1>{expenses.length} expenses</h1>
+      <p>Total: {formatCents(cents)}</p>
+      <ExpenseList expenses={expenses} onRemove={remove} />
+    </main>
+  )
+}
+```
+
+There are two new things in it, and they are called [hooks](/docs/programming/react/hooks). `useState` gives the component a memory. It returns the current value, and a function that replaces it. When you call this function, React runs `App` again and corrects the screen. `useEffect` is for everything outside of React, such as our API. The empty list at the end means "do this once, when the page appears".
+
+Look for the total. It is not stored anywhere, it is calculated from the list each time the page is drawn. There is nothing to keep in step, so there is nothing to forget.
+
+Start both servers, each in its own terminal, and open the address that Vite prints:
+
+```bash
+node server.ts
+npx vite
+```
+
+Delete an expense. The row, the total and the number in the headline change together. There is no code in our project that says so.
+
+## Break It on Purpose
+
+React has one rule that everybody breaks at the beginning. Write the function like this, it is what you would do in any other program:
+
+```tsx
+async function remove(id: number) {
+  await api.remove(id)
+  const index = expenses.findIndex((expense) => expense.id === id)
+  expenses.splice(index, 1)
+  setExpenses(expenses)
+}
+```
+
+Delete an expense, and nothing happens on the screen. Reload the page, and it is gone. The list in the memory was changed, and React has not noticed.
+
+`splice` takes a row out of the same list. When we hand that list to `setExpenses`, React compares it with the one it already has, sees that it is the same object, and concludes that nothing has changed. It does not look inside, because looking inside of everything after every click would be slow. `filter` in the original version creates a new list, and a new list is a change.
+
+So the rule is to never change what is in the state, always replace it. It costs a copy of the list each time, and in return "has anything changed" becomes a question that can be answered at once. It is one more trade, some memory for some speed.
+
+## Checkpoint
+
+1. You delete an expense, and all three places on the page agree.
+2. `npx tsc` has nothing to say.
+3. You put the note with `<img src=x onerror=...>` from Part IV into your database, and the page shows it as a text. React does what `textContent` did, you would have to ask for the dangerous way by its name, `dangerouslySetInnerHTML`.
+4. `npx vite build` followed by `node server.ts` shows the same page at `http://127.0.0.1:4000`, without Vite. This is what your users are going to get.
+
+## The Alternatives
+
+You could use another library with the same idea. _Vue_ and _Svelte_ also draw the screen from the data, _Svelte_ translates most of itself away, so the page is much smaller. If your team knows one of them, use it, everything in this article except for the spelling is still true.
+
+You could _build the page on the server_ and send finished HTML, with a small library like _htmx_ for the parts that change. There is hardly any JavaScript, no second copy of the data in the browser, and nothing that could disagree. For forms and lists it is good enough, and often faster. It becomes difficult when the page has to react to every key.
+
+You could use a _framework_ on top of React, such as _Next.js_. It draws the first version of the page on the server, so the user sees something earlier and search engines can read it. In return there is code that runs in two places, and you have to know which one you are in. Our application is behind a login, no search engine will ever see it, so we do not need it.
+
+You could stay with _plain JavaScript_. There is nothing to download and nothing to translate. The page from Part IV was fine until there were two places with the same number.
+
+## Exercises
+
+1. **Extend.** Show the most expensive purchase above the list. How many places in your code do you have to change?
+
+<details>
+<summary>Answer</summary>
+
+One. Next to `cents`:
+
+```tsx
+const highest = Math.max(0, ...expenses.map((e) => e.amount_cents))
+```
+
+And `<p>Highest: {formatCents(highest)}</p>` in the description. It is right after a delete without any other change. If you were about to write `useState` for it, stop, a value that can be calculated from another one does not belong in the state.
+
+</details>
+
+2. **Diagnose.** You look at the network tab while you develop, and every list is requested twice. When you open the version from `npx vite build`, it is only once. What is going on?
+
+<details>
+<summary>Answer</summary>
+
+It is `StrictMode` in `main.tsx`. During development it runs every effect twice on purpose, to find effects that cannot deal with it. Our list does not mind, reading twice is harmless. If your effect created an expense, you would have two of them, and you would have found a mistake that would have hit your users one day. Do not remove `StrictMode` to make the second request go away.
+
+</details>
+
+3. **Defend.** A colleague says that you have added 220 kB to show a list that worked before. Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+They are right, and if the page stayed as it was, you would have to agree. Tell them about the total that was wrong, and count how many places are going to depend on the same data in your next version. Mention an application where you would have stayed with plain HTML. A number that they can check, such as the compressed size, is more convincing than an opinion.
+
+</details>
+
+## What Comes Next
+
+You can look at your expenses and delete them. In [State and Forms](/docs/course/part5/state-and-forms) we add new ones, quickly, and the page shows one coffee where there should be three.

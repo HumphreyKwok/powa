@@ -1,0 +1,288 @@
+---
+title: Reading and Writing from Code
+description: One more coffee takes the total from 154.00 to 1,540,038.00, because two languages mean different things by a number
+keywords:
+  [
+    "node-postgres",
+    "crud",
+    "command line tool",
+    "time zones",
+    "floating point",
+    "nodejs",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+You have spent 154.00 on coffee. You buy one more for 38.00, and the total is now 1,540,038.00.
+
+This is the whole program, put it in a file and try it:
+
+```js:millionaire.js
+import { pool } from "./src/db.js"
+
+const { rows } = await pool.query(`
+  select sum(e.amount_cents) as total
+  from expenses e
+  join categories c on c.id = e.category_id
+  where c.name = 'coffee'`)
+
+const total = rows[0].total + 3800
+console.log(total / 100)
+
+await pool.end()
+```
+
+There is no error, and every line looks reasonable. The database is right as well, it said 15400. The trouble is how it said it. The total arrived as `'15400'`, a piece of text, and when JavaScript adds something to a text it glues the two together. 15400 and 3800 became 154003800.
+
+It is easy to call this a bug in the driver, but it is a careful decision. A `sum` in PostgreSQL can be larger than any number JavaScript is able to hold exactly. The driver had to choose between a number that might be silently wrong and a text that is always right, and it chose the text. It left the rest to us, and we did not notice.
+
+The problem is not this one line. We have two languages with different ideas about numbers, dates and missing values, and every value that crosses the border between them could change on the way.
+
+## The Option
+
+We are going to put a thin layer at the border. Two small files are responsible for translating, one for money and one for expenses, and the rest of the program never sees what the database sent. On top of it we build a command-line tool, so you can record a coffee without writing SQL.
+
+## The Why
+
+| What we get                                            | What we pay                                                   |
+| ------------------------------------------------------ | ------------------------------------------------------------- |
+| Each translation is written once, and fixed once       | More files, and one more step to follow when reading the code |
+| The program works with cents, dates and names only     | A function for each thing we want to do                       |
+| The SQL is in one place, we can find it and measure it | We have to decide what each function returns                  |
+| The database could change without the rest noticing    | It is too much for a program of twenty lines                  |
+
+The price is mostly typing. We pay it because in Part III a web server is going to need the same functions, and it should not have to learn about the millionaire on its own.
+
+## Money
+
+People type `38` or `38.50`, and the database wants 3800 or 3850. Multiplying by 100 looks like the obvious way, so ask Node about it:
+
+```bash
+node -e "console.log(1.10 * 100, 19.99 * 100)"
+```
+
+The answer is `110.00000000000001 1998.9999999999998`. We have seen this in Part I, decimals cannot always be written down exactly in binary. If you cut off the part after the point, 19.99 becomes 19.98, and you have lost a cent. Rounding would help here. It is simpler to never have a decimal in the first place, and to treat what people type as what it is, a text with a point in it:
+
+```js:src/money.js
+export function toCents(text) {
+  if (!/^\d+(\.\d{1,2})?$/.test(text)) {
+    throw new Error(`"${text}" is not an amount, write it like 38 or 38.50`)
+  }
+  const [whole, cents = ""] = text.split(".")
+  return Number(whole) * 100 + Number(cents.padEnd(2, "0"))
+}
+
+export function formatCents(cents) {
+  return (cents / 100).toFixed(2)
+}
+```
+
+The strange text between the two slashes is a _regular expression_, a pattern that describes what an amount looks like: some digits, and maybe a point with one or two digits after it. Everything else is refused, including "about forty". `throw` stops the function and reports a problem, whoever called it has to deal with it.
+
+## Expenses
+
+The second file contains one function for each thing we want to do. Here are the first two:
+
+```js:src/expenses.js
+import { pool } from "./db.js"
+
+export async function listExpenses() {
+  const { rows } = await pool.query(
+    `select e.id, e.spent_on, c.name as category, e.amount_cents, e.note
+     from expenses e
+     join categories c on c.id = e.category_id
+     order by e.spent_on, e.id`
+  )
+  return rows
+}
+
+export async function totalCents() {
+  const { rows } = await pool.query(
+    "select coalesce(sum(amount_cents), 0) as total from expenses"
+  )
+  return Number(rows[0].total)
+}
+```
+
+`Number(...)` is the translation that was missing at the beginning. It is safe for us, JavaScript is exact up to about nine quadrillion, and that is a lot of coffee. `coalesce` is there because the sum of nothing is `NULL`, not zero.
+
+Now the tool itself. `process.argv` holds the words you typed in the terminal, the first two are `node` and the name of the file, so we skip them.
+
+```js:cli.js
+import { pool } from "./src/db.js"
+import { listExpenses, totalCents } from "./src/expenses.js"
+import { formatCents } from "./src/money.js"
+
+const commands = {
+  async list() {
+    for (const e of await listExpenses()) {
+      const amount = formatCents(e.amount_cents).padStart(9)
+      console.log(e.id, e.spent_on, amount, e.category, e.note ?? "")
+    }
+  },
+  async total() {
+    console.log(formatCents(await totalCents()))
+  },
+}
+
+const [name, ...args] = process.argv.slice(2)
+const command = commands[name]
+
+try {
+  if (command) await command(...args)
+  else console.log(`Commands: ${Object.keys(commands).join(", ")}`)
+} catch (error) {
+  console.error(error.message)
+  process.exitCode = 1
+} finally {
+  await pool.end()
+}
+```
+
+`try`, `catch` and `finally` say what to do when something fails. Whatever happens, the line in `finally` runs at the end, so the connection is always closed. Run `node cli.js total` and you should see `460.50`.
+
+## Break It on Purpose
+
+Now run `node cli.js list`, and look at the dates. You will not see `2027-03-03`. Depending on where you live, you might even see a different day. You can pretend to live somewhere else for the length of one command:
+
+```bash
+TZ=Asia/Hong_Kong node cli.js list
+TZ=America/New_York node cli.js list
+```
+
+On Windows, add `process.env.TZ = "Asia/Hong_Kong"` as the first line of `src/db.js` instead, and remove it afterwards.
+
+In Hong Kong, your first coffee was bought at `2027-03-02T16:00:00.000Z`, which is the second of March. In New York it is still the third. The database only stored a date, it never said anything about 16:00.
+
+![The date 3 March leaves the database, becomes midnight in Hong Kong, and is printed as 2 March 16:00 in London](/images/course/part2/a-date-crosses-the-border.svg "How a coffee moves to the day before")
+
+JavaScript is the reason. Its `Date` is not a date, it is a moment, a point on the clock that is the same for the whole world. The driver had to turn "3 March" into a moment, so it picked midnight where you live. Midnight in Hong Kong is still four in the afternoon of the day before in London, and that is what gets printed. If you develop in London and your users are in Hong Kong, you would never see it yourself.
+
+We do not need a moment, a coffee belongs to a day. The honest solution is to leave the text alone. Add these lines to `src/db.js`, right after the import:
+
+```js:src/db.js
+// A date has no time and no time zone, so we keep the text PostgreSQL sends.
+pg.types.setTypeParser(pg.types.builtins.DATE, (text) => text)
+```
+
+Run the two commands again. Hong Kong and New York agree now, and it took one line at the border instead of a correction in every place that prints a date.
+
+## Writing
+
+Reading is the harmless half. Add this to `src/expenses.js`, it is the quickest way to write it:
+
+```js:src/expenses.js
+async function findCategory(name) {
+  const { rows } = await pool.query(
+    `select id from categories where name = '${name}'`
+  )
+  if (rows.length === 0) throw new Error(`There is no category "${name}"`)
+  return rows[0].id
+}
+
+export async function addExpense({ spent_on, amount_cents, category, note }) {
+  const categoryId = await findCategory(category)
+  const { rows } = await pool.query(
+    `insert into expenses (spent_on, amount_cents, category_id, note)
+     values ('${spent_on}', ${amount_cents}, ${categoryId}, '${note}') returning id`
+  )
+  return rows[0].id
+}
+
+export async function removeExpense(id) {
+  const { rowCount } = await pool.query(`delete from expenses where id = ${id}`)
+  if (rowCount === 0) throw new Error(`There is no expense ${id}`)
+}
+```
+
+A few things are worth a look. People type the name of a category and the table wants its number, so we have to look it up first. `returning id` tells us which number the new expense got. And `rowCount` says how many rows were touched, because deleting an expense that does not exist is not an error for a database, it deletes nothing and it is very happy with the result.
+
+We also keep the names from the database, `spent_on` and `amount_cents`, although they look a little foreign in JavaScript. One thing with one name is easier to follow than one thing with two.
+
+Add the commands to `cli.js`, together with the new imports:
+
+```js:cli.js
+  async add(amount, category, spent_on, note = "") {
+    const amount_cents = toCents(amount)
+    const id = await addExpense({ amount_cents, category, spent_on, note })
+    console.log(`Saved as number ${id}`)
+  },
+  async delete(id) {
+    await removeExpense(id)
+    console.log(`Deleted number ${id}`)
+  },
+```
+
+There is something badly wrong with these two functions, and they work perfectly. See if you can spot it before the next article.
+
+## Checkpoint
+
+```bash
+node cli.js add 38.50 coffee 2027-04-02 "flat white"
+node cli.js total
+node cli.js add 38.505 coffee 2027-04-02
+node cli.js add 5 tea 2027-04-02
+node cli.js delete 999
+```
+
+The first command prints the number of the new expense, and the total is 499.00 if you started with the eight expenses from Part I. The last three should fail with a message that a human can understand, and none of them should change your total.
+
+## The Alternatives
+
+You could _use the rows as they come_ and convert each value where you need it. For a small script this is fine, and it is how most programs start. The conversions spread over the code, and one day there is a place where somebody forgot.
+
+You could _let an ORM do the translation_. It knows the type of every column, and it often gives you a proper decimal and a proper date. You still have to know what it gives you, since a `Date` from an ORM moves to the day before in exactly the same way.
+
+You could _do more inside the database_, for instance `to_char(spent_on, 'DD Mon YYYY')`, so that only finished text comes out. It is a good trade for a report that nobody calculates with afterwards.
+
+## Exercises
+
+1. **Extend.** Add a command `edit <id> <amount>` that changes the amount of one expense. It should complain when the expense does not exist.
+
+<details>
+<summary>Answer</summary>
+
+In `src/expenses.js`:
+
+```js
+export async function changeAmount(id, amountCents) {
+  const { rowCount } = await pool.query(
+    `update expenses set amount_cents = ${amountCents} where id = ${id}`
+  )
+  if (rowCount === 0) throw new Error(`There is no expense ${id}`)
+}
+```
+
+In `cli.js`, the command calls `changeAmount(id, toCents(amount))`. If you forgot the `where`, all of your expenses have the same price now. You might remember the coffee table.
+
+</details>
+
+2. **Diagnose.** You add an expense and it gets the number 9. Then you try one with an amount of 0, which is refused by the database. The next good one gets the number 11. Where is number 10?
+
+<details>
+<summary>Answer</summary>
+
+PostgreSQL hands out the number before it checks the rules, and it never takes one back. Two people who add an expense at the same moment would otherwise have to wait for each other. So the numbers are unique, and they are not a count. If somebody asks for invoices without any gap, this is not the tool for it.
+
+</details>
+
+3. **Defend.** Someone asks why there are two files between the tool and the database when three lines would do. Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Tell them about the millionaire, it is hard to argue with. The point is that each value changes its meaning at the border, and you want to deal with it once. Then admit that for a script that runs once it is not worth it, and say what made you decide otherwise, a second program is going to use the same functions.
+
+</details>
+
+## What Comes Next
+
+Try to record a coffee at O'Brien, a perfectly normal café:
+
+```bash
+node cli.js add 38 coffee 2027-04-02 "O'Brien"
+```
+
+It fails with a strange message about `Brien`. It looks like a small problem with a quote mark. In [Never Trust the Input](/docs/course/part2/never-trust-the-input) the same quote mark is going to delete your table.

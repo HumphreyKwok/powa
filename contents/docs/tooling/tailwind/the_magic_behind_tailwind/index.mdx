@@ -1,15 +1,117 @@
 ---
 title: The Magic Behind TailwindCSS
-description: This article shows course contents of The POWA Project
+description: You write bg-red-700 and nothing turns red, because the magic is a program that reads your files as text
 keywords:
   [
-    "javascript",
+    "tailwindcss",
+    "how tailwind works",
+    "dynamic class names",
+    "css layers",
+    "build tools",
     "the powa project",
-    "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## A Colour That Refuses to Appear
+
+You would like to show a warning in red and everything else in green, so you write this:
+
+```tsx
+const color = isWarning ? "red" : "green"
+return <p className={`bg-${color}-700`}>{message}</p>
+```
+
+In the developer tools you can see `class="bg-red-700"`, exactly as it should be. The background stays white. There is no error, not in the console and not in the build, and the same class works perfectly if you write it out.
+
+To understand why, we have to look at what Tailwind does. It is much simpler than you would expect, and there is no magic in it.
+
+## Reading, Not Running
+
+There are too many possible classes to ship all of them. With every colour, every shade, every size, and each of them for `hover:`, `sm:` and `dark:`, there would be millions. So Tailwind only creates the ones that you use. How does it know?
+
+It opens your files and reads them. It does not run your code, and does not understand JavaScript or HTML. For Tailwind your project is a large piece of text, and it looks for everything that could be the name of a class. When it finds `px-4`, it writes the rule for `px-4`.
+
+![Tailwind reads your files as text, keeps the words it knows, and writes one rule for each of them](/images/tooling/tailwind-reads.svg "A very diligent reader")
+
+We gave it a file with a single button and seven classes. This is a part of what came out:
+
+```css
+@layer utilities {
+  .min-h-11 {
+    min-height: calc(var(--spacing) * 11);
+  }
+
+  .bg-teal-700 {
+    background-color: var(--color-teal-700);
+  }
+
+  @media (hover: hover) {
+    .hover\:bg-teal-800:hover {
+      background-color: var(--color-teal-800);
+    }
+  }
+
+  @media (min-width: 40rem) {
+    .sm\:grid-cols-2 {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+}
+```
+
+One rule for each class, and nothing else. All of it is ordinary CSS that you could have written yourself.
+
+Now the red background is easy to explain. In our file there is the text `bg-${color}-700`. It is not the name of a class, and the text `bg-red-700` is nowhere to be found. The name is only put together when the page is running, and by then the style sheet has been finished for hours.
+
+## Writing It Out
+
+The solution is to have the complete names somewhere in your code, where the reader can find them:
+
+```tsx
+const STYLES = {
+  warning: "bg-red-700",
+  success: "bg-green-700",
+}
+
+return <p className={STYLES[kind]}>{message}</p>
+```
+
+We tried both. With the name in pieces, the style sheet had no rule for `bg-red-700`, and with the complete name it had one. The second version is also easier to read, and it is a list of what is allowed instead of anything that somebody might put into `color`. You have met this idea in [Part II](/docs/course/part2/never-trust-the-input), with the columns to sort by.
+
+The same reader has a funny side. It also reads your comments and your texts. If there is a sentence with the word "flex" in it, you get a rule for `flex`. It costs a few bytes and does no harm.
+
+## Why It Stops Growing
+
+In a normal style sheet every new component brings its own rules. Here the second button uses the classes of the first one, and there is nothing to add. After some time you have used most of what you will ever need, and the file hardly grows any more.
+
+The styles of our whole tracker are 10 kB, or 3 kB compressed, and more than half of it is the foundation that Tailwind puts below everything, which removes the different default looks of the browsers.
+
+## Your Own Colours
+
+Did you notice `var(--color-teal-700)`? The colours are CSS variables, and you can add your own:
+
+```css
+@import "tailwindcss";
+
+@theme {
+  --color-brand: #0f766e;
+}
+```
+
+From now on there is `bg-brand`, `text-brand`, `border-brand` and all the others. If the colour changes one day, you change one line. In version 3 this was done in a file called `tailwind.config.js`, so if a guide tells you to create it, the guide is about an older version.
+
+## Who Wins
+
+What happens with `className="p-2 p-4"`? Not what most people think. The order in your `class` does not matter to a browser. What counts is the order in the style sheet, and Tailwind decides this order. So you cannot overwrite a class by adding another one behind it.
+
+It matters as soon as a component accepts additional classes from outside, as our `Button` does. Most projects use a small library for this, `tailwind-merge`, which knows that `p-2` and `p-4` are about the same thing, and keeps the last one.
+
+## Checkpoint
+
+1. Build your page, open the CSS file in `dist/assets`, and find the rule for one of your classes.
+2. Break a class into two pieces, as at the beginning, and watch the rule disappear from the file.
+3. Add a colour of your own, and use it for the button.
+
+## What Comes Next
+
+You know enough to use it, and to explain it to somebody who finds it ugly. If you came from [Making It Presentable](/docs/course/part5/making-it-presentable), go back and change something, the page should look like yours.

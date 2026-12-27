@@ -1,0 +1,341 @@
+---
+title: Building the API
+description: A server that answers 200 OK to everything, including its own failures, and how to build one that tells the truth
+keywords:
+  [
+    "rest api",
+    "express",
+    "http status codes",
+    "input validation",
+    "pagination",
+    "error handling",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+Your server has answered every request today with `200 OK`. It has also lost every expense that people tried to save.
+
+This is easier to build than you would think. Install _Express_ with `npm install express`, save this as `cheerful.js` and start it with `node cheerful.js`:
+
+```js:cheerful.js
+import express from "express"
+
+import { addExpense } from "./src/expenses.js"
+
+const app = express()
+app.use(express.json())
+
+app.post("/expenses", async (request, response) => {
+  try {
+    const id = await addExpense(request.body)
+    response.json({ success: true, id })
+  } catch {
+    response.json({ success: false, message: "Oops" })
+  }
+})
+
+app.listen(4000, "127.0.0.1")
+```
+
+Then try to save a cup of tea, there is no such category:
+
+```bash
+curl -i -X POST http://127.0.0.1:4000/expenses -H "Content-Type: application/json" -d '{"spent_on":"2027-04-02","amount_cents":500,"category":"tea"}'
+```
+
+The first line of the answer says `HTTP/1.1 200 OK`, and further down there is a small `Oops`. A human reads the second part. Every program in between, the browser, a cache, the monitoring that should wake you up at night, only reads the first line, and it says that everything is fine. The author did catch the error, and then hid it from everybody who could have done something about it.
+
+An API is a promise between two programs. This one breaks its promise politely.
+
+## The Option
+
+We already have functions that add, list and remove expenses. We need to decide how somebody asks for them over HTTP, and we follow a style called _REST_. The idea is simple, an address is a noun, and the method is the verb.
+
+| Request                  | Meaning                    | Good answer      |
+| ------------------------ | -------------------------- | ---------------- |
+| `GET /api/expenses`      | List them                  | `200` and a list |
+| `POST /api/expenses`     | Add one                    | `201` and its id |
+| `PATCH /api/expenses/7`  | Change something about it  | `204`, no body   |
+| `DELETE /api/expenses/7` | Remove it                  | `204`, no body   |
+| `GET /api/totals`        | The total of each category | `200` and a list |
+
+The status is the first thing the other side reads, and its first digit answers one question: whose problem is it? Something that starts with 2 is nobody's problem. A 4 means that the request was wrong, and sending it again would not help. A 5 means that the server has failed, and the request might be perfectly fine.
+
+As for the product, we use Express. You could do it with `node:http` alone, and in Part VI we will actually do that to see what Express has been doing for us. It is the best known framework for Node, and it is small enough that you can see through it.
+
+## The Why
+
+| What we get                                             | What we pay                                                               |
+| ------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Anyone who knows HTTP can guess how to use it           | Not every action fits into nouns and verbs, splitting an expense does not |
+| Any client can use it, a phone, a page, our own tool    | One more layer, with its own errors, between the user and the data        |
+| The rules are checked in one place                      | Every input has to be checked, because anybody can send anything          |
+| A browser may repeat or cache a `GET` without asking us | We have to keep the promise that a `GET` never changes anything           |
+
+There is also the price of Express itself, it brings more than sixty other packages with it. Somebody you do not know maintains each of them. It is a normal number for JavaScript, and it is good to know it before you type `npm install`.
+
+## Telling the Truth About Errors
+
+First we need an error that carries a status with it. This is the whole file:
+
+```js:src/problem.js
+// Something we can explain to the user, with the HTTP status that fits.
+export class Problem extends Error {
+  constructor(status, message) {
+    super(message)
+    this.status = status
+  }
+}
+```
+
+In `src/expenses.js`, import it and replace each `new Error(...)`. A missing expense is a `404`, and an unknown category or a wrong column to sort by is a `400`:
+
+```js
+throw new Problem(404, `There is no expense ${id}`)
+throw new Problem(400, `There is no category "${category}"`)
+throw new Problem(400, `Cannot sort by "${sort}"`)
+```
+
+An error that is not a `Problem` was not expected. It could be a mistake in our code or a database that has gone away, so the user gets a plain `500`, and the details go into our log. Never send the original message to a stranger, it might contain the names of your tables, or worse.
+
+## Checking the Input
+
+In Part II we said that there are three questions about an input, and this is the second one, does it make sense. Everything that arrives in a request was typed by a stranger, so nothing gets past this file unchecked:
+
+```js:src/input.js
+import { Problem } from "./problem.js"
+
+const MAX_CENTS = 100_000_000
+
+function isDate(text) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false
+  const date = new Date(`${text}T00:00:00Z`)
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(text)
+}
+
+function isAmount(value) {
+  return Number.isInteger(value) && value > 0 && value <= MAX_CENTS
+}
+
+export function readId(text) {
+  if (!/^\d{1,9}$/.test(text)) throw new Problem(404, `There is no "${text}"`)
+  return Number(text)
+}
+
+export function readAmount(body) {
+  if (!isAmount(body?.amount_cents)) {
+    throw new Problem(400, "amount_cents has to be a whole number above zero")
+  }
+  return body.amount_cents
+}
+
+export function readExpense(body) {
+  const { spent_on, category, note } = body ?? {}
+  const amount_cents = readAmount(body)
+  if (!isDate(spent_on)) {
+    throw new Problem(400, "spent_on has to be a date like 2027-03-03")
+  }
+  if (typeof category !== "string") {
+    throw new Problem(400, "category is missing")
+  }
+  if (note != null && typeof note !== "string") {
+    throw new Problem(400, "note has to be text")
+  }
+  return { spent_on, amount_cents, category, note }
+}
+```
+
+You might say that the database checks most of this already, and you are right. It is the last wall, and its messages are for us. This is the first one, and its messages are for the person who made the mistake.
+
+## The API
+
+What is left is surprisingly short, since every hard decision has been made in another file:
+
+```js:src/app.js
+export function createApp({ readOnly = false } = {}) {
+  const app = express()
+  app.use(express.json())
+  if (readOnly) app.use(refuseWrites)
+
+  app.get("/api/expenses", async (request, response) => {
+    const { category, sort } = request.query
+    const page = readPage(request.query)
+    response.json(await listExpenses({ category, sort, ...page }))
+  })
+
+  app.post("/api/expenses", async (request, response) => {
+    const id = await addExpense(readExpense(request.body))
+    response.status(201).location(`/api/expenses/${id}`).json({ id })
+  })
+
+  app.patch("/api/expenses/:id", async (request, response) => {
+    await changeAmount(readId(request.params.id), readAmount(request.body))
+    response.status(204).end()
+  })
+
+  app.delete("/api/expenses/:id", async (request, response) => {
+    await removeExpense(readId(request.params.id))
+    response.status(204).end()
+  })
+```
+
+Each request walks through the functions from top to bottom, until one of them sends an answer. `express.json()` turns the text of the body into an object, and the last two in the row are for everything that went wrong on the way:
+
+```js:src/app.js
+  app.use((request) => {
+    throw new Problem(404, `There is nothing at ${request.path}`)
+  })
+  app.use(handleError)
+  return app
+}
+```
+
+```js:src/app.js
+// Express knows that this one is for errors because it takes four arguments.
+function handleError(error, request, response, next) {
+  const status = error.status ?? 500
+  if (status >= 500) console.error(error)
+  const message = status >= 500 ? "Something went wrong" : error.message
+  response.status(status).json({ error: message })
+}
+```
+
+Notice that there is no `try` in any of the routes. When one of them throws, Express catches it and calls `handleError`, so an error in one request can never end the whole server any more. The complete file, with the imports, the totals and `refuseWrites`, is in the [repository](https://github.com/humphreykwok/powa/tree/main/examples/expense-tracker/part-3), together with `server.js`, which starts it.
+
+## Break It on Purpose
+
+Do you see `readPage` in the first route? Let's see what would happen without it. Remember the database with 200,000 expenses. Without a limit, one innocent `GET /api/expenses` would answer with 17.9 MB. With a limit of 50 it is 4.5 kB, about four thousand times less, and nobody was going to read the other 199,950 anyway.
+
+Someone who wants to hurt you only has to ask for the full list again and again, and your one waiter is busy turning rows into text. So the limit is not a suggestion:
+
+```js:src/input.js
+export function readPage(query) {
+  const limit = Number(query.limit ?? 50)
+  const offset = Number(query.offset ?? 0)
+  const isValid =
+    Number.isInteger(limit) &&
+    Number.isInteger(offset) &&
+    limit >= 1 &&
+    limit <= 100 &&
+    offset >= 0
+  if (!isValid) throw new Problem(400, "limit has to be between 1 and 100")
+  return { limit, offset }
+}
+```
+
+`listExpenses` receives both of them, sorts the newest first, and ends its query with `limit $2 offset $3`. Whoever wants more asks again, with `?offset=50`. This is called _pagination_, and you have used it every time you clicked on "next page".
+
+There is one more thing to break, and we will not fix it today. Send the same `POST` twice, as an impatient finger does with a button. You have two coffees now, and both answers said `201`. The server was asked twice and did it twice, it has no way to know what you meant. Keep it in mind until the end of Part IV.
+
+## Checkpoint
+
+Start it with `node server.js`, and try to make it lie to you. Use `curl -i` with `http://127.0.0.1:4000` in front of each address, and compare the first line of the answer.
+
+| Request                                 | Status |
+| --------------------------------------- | ------ |
+| `/api/expenses?limit=2`                 | `200`  |
+| `/api/expenses?limit=1000`              | `400`  |
+| `/api/expenses/99999`, with `-X DELETE` | `404`  |
+| `/coffee`                               | `404`  |
+
+Now the unfair one. Ask for the list once, so the pool has a connection, then stop the database with `docker compose stop` and look at the terminal of your server. It is dead. Nobody had even asked it anything.
+
+A connection in the pool was waiting for its next question when the other side hung up. That is an error, it did not happen inside of any request, so `handleError` never saw it, and we know from the last articles what Node does with an error that nobody catches. The pool gives us a place to catch it:
+
+```js:src/db.js
+// An idle connection can break at any time, and without this line the error
+// would end the whole program.
+pool.on("error", (error) => console.error("Lost a connection:", error.message))
+```
+
+Start both of them again and repeat the experiment. The list answers `500` and "Something went wrong" while the database is away, your terminal has the full story, and as soon as the database is back, so is your list. Nobody had to restart anything.
+
+## Ship It
+
+The server on the internet still runs our ten lines. The new one needs a database next to it, so log in and install Docker, then come back and copy the project without `node_modules`:
+
+```bash
+ssh root@YOUR_SERVER "curl -fsSL https://get.docker.com | sh"
+scp -r compose.yaml package.json package-lock.json server.js migrate.js src migrations root@YOUR_SERVER:/srv/tracker/
+```
+
+The password in `compose.yaml` is published on this website, and it is time to stop using it. On the server, invent a new one and write the settings into a file that only `root` can read:
+
+```bash
+ssh root@YOUR_SERVER
+cd /srv/tracker
+PASSWORD=$(openssl rand -hex 24)
+sed -i "s/powa_local_only/$PASSWORD/" compose.yaml
+cat > /etc/tracker.env <<END
+HOST=0.0.0.0
+READ_ONLY=true
+DATABASE_URL=postgres://powa:$PASSWORD@127.0.0.1:5432/powa
+END
+chmod 600 /etc/tracker.env compose.yaml
+docker compose up -d
+npm ci --omit=dev
+set -a; . /etc/tracker.env; set +a
+node migrate.js
+```
+
+In `tracker.service`, replace the line `Environment=HOST=0.0.0.0` with `EnvironmentFile=/etc/tracker.env`, then run `systemctl daemon-reload` and `systemctl restart tracker`. Open `http://YOUR_SERVER:4000/api/totals` on your phone, and there are three categories with nothing in them.
+
+`READ_ONLY=true` is there for a reason. There is no login yet, and everybody on the internet can reach this address. Until Part VII the public copy may be looked at, and it refuses every change with a `403`.
+
+## The Alternatives
+
+You could use _GraphQL_. There is one address, and the client describes exactly which fields it wants. It is a good trade when many different clients need different parts of a large amount of data. In return, nearly every answer is a `200` again, caching becomes your own problem, and somebody can ask a question that is very expensive to answer.
+
+You could use _RPC_, where a request is simply a function call with a name, `splitExpense` for example. It fits actions better than nouns do, and with a library like _tRPC_ the browser even knows the types. Both sides usually have to be written in the same language.
+
+You could let _the framework do everything_. _NestJS_ and its relatives in other languages come with a place for each kind of file. You decide less and learn more, which pays off when there are many people working on it.
+
+Within our approach, _Fastify_ and _Hono_ do the same job as Express. They are faster and newer, and both of them can check the input for you with a description of its shape. Moving between them is usually a matter of an afternoon, and we will test that claim in Part VI.
+
+## Exercises
+
+1. **Extend.** Splitting an expense does not fit into the table of nouns and verbs. Add it to the API anyway, and defend the address that you have chosen.
+
+<details>
+<summary>Answer</summary>
+
+```js
+app.post("/api/expenses/:id/split", async (request, response) => {
+  const amountCents = readAmount(request.body)
+  const { category } = request.body
+  const id = await splitExpense(
+    readId(request.params.id),
+    amountCents,
+    category
+  )
+  response.status(201).location(`/api/expenses/${id}`).json({ id })
+})
+```
+
+A purist would call the split a noun and add one to a list of splits. Both are fine, as long as it is a `POST` and the next person can guess it. Try to split more than there is, you will get a `500`, because the rule that stops you is in the database. Whose problem is it really, and which status would be honest?
+
+</details>
+
+2. **Diagnose.** The first page of a list with 200,000 rows takes two milliseconds, and the last one takes sixty. Both of them return 50 rows. Why, and what could you do about it?
+
+<details>
+<summary>Answer</summary>
+
+`offset 199950` does not jump, the database has to walk past all of those rows to know where to start. If this matters, ask for "the 50 rows after this one" instead, with a condition such as `where (spent_on, id) < ($1, $2)`, and an index that is in the same order. You lose the possibility to jump to page 700, which nobody does anyway.
+
+</details>
+
+3. **Defend.** A colleague wants to answer every request with `200` and put a field called `success` into the body, "because it is easier for the frontend". Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Ask who else is reading the answer, the browser, the cache, the monitoring and the logs, and none of them opens the body. Give them the part where they are right, the frontend does need a message that it can show. You can have both, an honest status and a helpful body.
+
+</details>
+
+## What Comes Next
+
+You have an API that tells the truth, and nobody who listens to it except `curl`. In [Part IV](/docs/course/part4) we write two programs that use it, and the first thing they do is to ignore everything we have just said about errors.

@@ -1,15 +1,89 @@
 ---
 title: Prisma
-description: This article shows course contents of The POWA Project
+description: What an ORM takes off your hands, what it hides, and why the course does without one
 keywords:
   [
-    "javascript",
+    "prisma",
+    "orm",
+    "postgresql",
+    "type safety",
+    "database access",
     "the powa project",
     "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## The Problem
+
+You have written `select e.id, e.spent_on, c.name` for the tenth time, with a different `where` each time. When you rename a column, you have to search for it in twenty pieces of text, and neither your editor nor the checker can help you, because for them a query is only a text.
+
+We have seen this in [Part IV](/docs/course/part4/agreeing-on-the-data). TypeScript found the renamed field in the page and in the tool, and it did not say a word about the SQL.
+
+## The Option
+
+We could describe our tables once, in a form that a program understands, and let it write the queries. This is what an _ORM_ does, an _object-relational mapper_. It maps the rows of a table to the objects of a language. _Prisma_ is the best known one for TypeScript.
+
+## The Why
+
+| What we get                                        | What we pay                                                          |
+| -------------------------------------------------- | -------------------------------------------------------------------- |
+| A wrong name of a column is an error in the editor | A second language, next to SQL and not instead of it                 |
+| Simple queries are written in seconds              | You do not see what is sent, unless you look                         |
+| Values are always sent as parameters               | Special things, such as `on conflict`, need a special way or raw SQL |
+| Migrations can be planned from the description     | A larger dependency, and it changes over the years                   |
+
+Why does the course not use it? Our [constraint](/docs/introduction/tradeoffs) was that you understand what happens. There are about a dozen queries in the whole tracker, and writing them has taught you what a join is and what it costs. If there were two hundred of them, and five people, we would decide differently.
+
+It is easier to go from SQL to an ORM than the other way around. Somebody who knows SQL can read what the ORM has written and see why it is slow.
+
+## Trying It
+
+Version 8 can read an existing database, so you do not have to describe your tables by hand. Try it in an empty folder, with the database from the course running:
+
+```bash
+npm init -y && npm pkg set type=module
+npm install --save-dev prisma
+npx prisma orm init --target postgres --authoring psl
+echo 'DATABASE_URL="postgres://powa:powa_local_only@127.0.0.1:5432/powa"' > .env
+npx prisma contract infer
+npx prisma contract emit
+npx prisma db sign
+```
+
+Have a look at `src/prisma/contract.prisma` afterwards. This is a part of what it has found out about our tables:
+
+```prisma
+model Expenses {
+  id          Int        @id(map: "expenses_pkey") @default(autoincrement())
+  spentOn     Date       @map("spent_on")
+  amountCents Int        @map("amount_cents")
+  note        String?
+  categoryId  Int        @map("category_id")
+  category    Categories @relation(fields: [categoryId], references: [id], map: "expenses_category_id_fkey", index: false)
+
+  @@index([spentOn], map: "expenses_spent_on_idx")
+  @@check(expression: sql`(amount_cents > 0)`, map: "expenses_amount_cents_check")
+  @@map("expenses")
+}
+```
+
+Every rule from Part I is in there, the keys, the index, and even the amount that has to be above zero.
+
+<Note title="Check the version of a guide" type="note">
+  Prisma has changed a lot with version 8, and most of what you will find on the
+  internet was written for an older one. If a guide begins with `prisma
+  generate` and `new PrismaClient()`, it is about version 7 or below. We have
+  tried everything on these pages with 8.0.1, in December 2026.
+</Note>
+
+## The Alternatives
+
+You could use a _query builder_, such as _Kysely_ or _Drizzle_. You still think in SQL, and write it in TypeScript, so the checker knows your columns. There is less magic, and less comfort. For somebody who likes SQL, it is often the best compromise.
+
+You could keep your SQL and _generate the types from it_, with a tool like _SafeQL_ or _pgTyped_. They ask the real database what a query returns.
+
+You could stay with the _driver_, as we do. Nothing is hidden, and nothing is done for you.
+
+## What Comes Next
+
+What does an ORM really send to your database? In [What are Object-Relational Mappers?](/docs/tooling/prisma/orms) we listen to the line, and find one query that has turned into nine.

@@ -1,0 +1,222 @@
+---
+title: Making It Presentable
+description: Nothing is broken and nobody can use it, a page that works for you is not yet a page that works
+keywords:
+  [
+    "tailwindcss",
+    "responsive design",
+    "accessibility",
+    "contrast",
+    "keyboard navigation",
+    "user experience",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+Every feature works, there is no error anywhere, and your friend has given up on it after ten seconds.
+
+Ask them to add an expense on their phone and watch without helping. They will press "Delete" when they wanted "Same again", because in our page the button is 21 pixels high and a finger is not. They hold the phone in the sun, and they cannot read half of it. Another friend does not use a mouse at all, and somebody else has asked the computer to read the page aloud.
+
+None of this shows up in a log. A broken server complains, a page that is hard to use only loses its users quietly, and you will hear that "they did not need it after all".
+
+It is tempting to see design as decoration, something that is added at the end by a person with taste. A large part of it has nothing to do with taste. It is about whether people can read it, reach it and understand what has just happened, and these are questions with answers that you can measure.
+
+## The Option
+
+A page is dressed with _CSS_, a language of rules such as "buttons are green and 44 pixels high". Writing CSS is easy. Living with it is harder, since every rule can apply to every page, and after a year nobody dares to delete one.
+
+We use [Tailwind CSS](/docs/tooling/tailwind). It comes with a large set of tiny classes, each of them does one thing, and you put them right where they are used. `p-4` is some space around, `font-bold` is bold, and `sm:grid-cols-4` means four columns as soon as the screen is wide enough.
+
+## The Why
+
+| What we get                                                       | What we pay                                                   |
+| ----------------------------------------------------------------- | ------------------------------------------------------------- |
+| The style is where the component is, you can delete both together | The descriptions of our page become long and a bit ugly       |
+| A fixed set of sizes and colours, so things fit together          | We have to learn a few dozen short names                      |
+| Only the classes that we use reach the user                       | The build has to read all of our code to find them            |
+| No names to invent for every box                                  | You still have to know CSS, it is only written in another way |
+
+The third row is easy to check. All the styles of our finished page are about 10 kB, or 3 when compressed. The full set of classes would be many times larger, and nobody has to download it.
+
+```bash
+npm install --save-dev tailwindcss @tailwindcss/vite
+```
+
+Add it to the plugins in `vite.config.ts`, `plugins: [react(), tailwindcss()]`, with `import tailwindcss from "@tailwindcss/vite"` at the top. The whole style sheet is one line, and it is imported in `main.tsx` with `import "./styles.css"`:
+
+```css:web/styles.css
+@import "tailwindcss";
+```
+
+Reload the page, and it looks worse than before. Tailwind removes the default look of the browser first, so that every browser begins from the same empty paper.
+
+## Four Things You Can Measure
+
+Before we choose any colour, let's write down some constraints. You will recognise the idea from the [very beginning](/docs/introduction/tradeoffs), "easy to use" is a wish, and these are numbers:
+
+| Question                      | Our constraint                                           |
+| ----------------------------- | -------------------------------------------------------- |
+| Can everybody read it?        | Text has a contrast of at least 4.5 to 1                 |
+| Can a finger hit it?          | Everything that you can press is at least 44 pixels high |
+| Does it fit?                  | Nothing sticks out on a screen that is 360 pixels wide   |
+| Does it work without a mouse? | Every action can be reached with the Tab key             |
+
+The first number comes from the _WCAG_, a standard for accessible pages that is a part of the law in many countries. It compares the brightness of the text with the brightness of the background. Black on white is 21 to 1. Here are some of the greys and greens in Tailwind on a white background:
+
+| Class            | Contrast | Good enough for text?       |
+| ---------------- | -------- | --------------------------- |
+| `text-slate-300` | 1.5      | No                          |
+| `text-slate-400` | 2.6      | No                          |
+| `text-slate-500` | 4.8      | Yes, barely                 |
+| `text-slate-600` | 7.6      | Yes                         |
+| `text-teal-400`  | 1.9      | No                          |
+| `text-teal-700`  | 5.4      | Yes, also white text on top |
+
+You have seen `slate-400` on many elegant pages, usually for the small text that explains the price. It looks good on the screen of the designer, and it is gone in the sun.
+
+## Pieces to Build With
+
+The same button and the same input appear in several places, so they become components. It is the best answer to the long lists of classes, you write each of them once:
+
+```tsx:web/ui.tsx
+import type { ComponentProps, ReactNode } from "react"
+
+const CONTROL =
+  "min-h-11 w-full rounded-md border border-slate-500 bg-white px-3"
+
+export function Button({ className = "", ...props }: ComponentProps<"button">) {
+  return (
+    <button
+      className={`min-h-11 rounded-md bg-teal-700 px-4 font-medium text-white hover:bg-teal-800 disabled:bg-slate-500 ${className}`}
+      {...props}
+    />
+  )
+}
+
+type FieldProps = ComponentProps<"input"> & { label: string }
+
+export function Field({ label, ...props }: FieldProps) {
+  return (
+    <label className="grid gap-1 font-medium">
+      {label}
+      <input className={CONTROL} {...props} />
+    </label>
+  )
+}
+```
+
+`min-h-11` is 44 pixels, our second constraint is in the button, and nobody has to think about it again. `Field` does not let you create an input without a label. The label is not decoration, it makes the target larger, because a click on the text goes to the input, and it is what a screen reader says when you arrive there.
+
+`Select` is the same for a list of choices, and there is one more small piece:
+
+```tsx:web/ui.tsx
+/** Read aloud by a screen reader as soon as the text changes. */
+export function Message({ children }: { children: ReactNode }) {
+  return (
+    <p role="status" className="min-h-6">
+      {children}
+    </p>
+  )
+}
+```
+
+You can see that "Saved" has appeared at the bottom of the form. Somebody who listens to the page would never know, `role="status"` tells the computer to say it. `min-h-6` keeps the space free when there is no message, so the page does not jump when one appears.
+
+## One Page for Every Screen
+
+Now replace the plain elements in our components with these pieces. The form is a good example of how one page fits on every screen:
+
+```tsx:web/ExpenseForm.tsx
+    <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
+      <Field label="Date" type="date" required {...change("spent_on")} />
+      <Select label="Category" required {...change("category")}>
+        <option value="">Choose one</option>
+        {categories.map((category) => (
+          <option key={category}>{category}</option>
+        ))}
+      </Select>
+      <Field
+        label="Amount"
+        inputMode="decimal"
+        required
+        {...change("amount")}
+      />
+      <Field label="Note" {...change("note")} />
+      <Button disabled={isSaving}>{isSaving ? "Saving..." : "Save"}</Button>
+      <Message>{message}</Message>
+    </form>
+```
+
+Read the classes from left to right. It is a grid with some space between the parts, and that is all a phone gets. From the size `sm`, which is 640 pixels, there are two columns. This order is called _mobile first_. You begin with the smallest screen, where you are forced to decide what is important, and add some comfort when there is more room. The other way around, you would be squeezing a large page into a small one and hiding things until it fits.
+
+![The same form in one column on a phone and in two columns on a laptop, nothing is hidden](/images/course/part5/one-page-two-screens.svg "The same content, more room")
+
+`inputMode="decimal"` is a detail that costs nothing, and the phone opens the keyboard with the numbers. The rest of the components are in the [repository](https://github.com/humphreykwok/powa/tree/main/examples/expense-tracker/part-5). Do not only copy them, change the colours and break something, the result should look like yours. Keep an eye on the table above while you do it.
+
+## Break It on Purpose
+
+Buttons are difficult to style, so there is a trick that you will find in many projects. A `div` looks the same everywhere, and it can be clicked as well:
+
+```tsx
+<div className="cursor-pointer rounded-md bg-teal-700 p-3" onClick={onSave}>
+  Save
+</div>
+```
+
+Replace the Save button with it, and try it with the mouse. It is perfect. Now put the mouse away. Press Tab to walk through the form, fill it in, and try to save.
+
+You cannot. The focus walks past it as if it was not there, the space key does nothing, and a screen reader says "Save" as if it was a piece of text. Even Enter does not send the form any more. A `button` brings all of this with it, and with the `div` you have thrown it away for the sake of a few lines of CSS that Tailwind has already written.
+
+This is the most useful test there is for a page, it takes a minute and you do not need any tool. Put the mouse away, and do the most important thing that your page is made for.
+
+## Checkpoint
+
+1. Open the developer tools, switch to the view for phones, choose a width of 360 pixels, and add an expense. Nothing sticks out to the side.
+2. Add another one with the keyboard alone. You can always see where you are.
+3. Hold the page next to a window in the afternoon.
+4. Run the check called _Lighthouse_ in the developer tools of Chrome, for accessibility. It only finds a part of all possible problems, and there is no excuse for those that a computer can find.
+
+## The Alternatives
+
+You could write _plain CSS_. It has improved a lot, there are variables, nesting and layouts that needed tricks for twenty years. For a small page it is all you need, and there is no build. You have to be disciplined about names, and about deleting.
+
+You could use _CSS modules_, where each component has its own file with styles that cannot leak out. It is a good middle way for people who like CSS and dislike long lists of classes. Vite supports it without any setting.
+
+You could take a _library of finished components_, such as _MUI_, or _shadcn/ui_ which is built with Tailwind. You get date pickers and dialogues that work with a keyboard, and that is much more difficult than it sounds. You pay with size, and your page looks a little like everybody else's. For the tools inside a company, it is often the best deal.
+
+You could _ask a designer_. If your application is meant for customers, this is not an alternative, it is the plan. Everything that you can measure from this article will save both of you a few meetings.
+
+## Exercises
+
+1. **Extend.** Make the page comfortable for people who work at night. Tailwind can write rules for a dark screen, with `dark:` in front of a class. Which of our four constraints do you have to check again?
+
+<details>
+<summary>Answer</summary>
+
+Begin with the page itself, `dark:bg-slate-900 dark:text-slate-100` on an element around everything, and go through the pieces in `ui.tsx`. The contrast has to be measured again for each pair of colours, because `teal-800` as a link is good on white and unreadable on a dark background. The sizes and the keyboard do not change.
+
+</details>
+
+2. **Diagnose.** A user says that they press Save, and nothing happens. You try it and it works, the word "Saved" appears at the bottom of the form. They use a phone. What do you think?
+
+<details>
+<summary>Answer</summary>
+
+On a small screen, with the keyboard open, the message is probably out of sight. Something did happen, the page has only told it to nobody. Put the message where people are looking, next to the button, or let the button itself say it for a moment. When a user says that nothing happens, they are describing your page correctly.
+
+</details>
+
+3. **Defend.** Your manager says that there is no budget for accessibility, because "we have no blind users". Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Ask how they know. Then talk about the other people who need the same things, somebody with a broken arm, a phone in the sun, an old screen, or a finger that is too large for 21 pixels. Mention that a `button` is less work than a `div`, so most of it costs nothing when you do it from the start. If nothing else helps, there is still the law.
+
+</details>
+
+## What Comes Next
+
+It is a pleasure to use now, and everybody who opens it sees all of your expenses. In [Authenticating Users](/docs/course/part5/authenticating-users) people have to say who they are, and we find out that knowing who somebody is does not help much if nobody asks what they are allowed to do.
