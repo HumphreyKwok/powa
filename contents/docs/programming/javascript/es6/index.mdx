@@ -1,15 +1,160 @@
 ---
 title: JavaScript - ES6 Syntax
-description: This article shows course contents of The POWA Project
+description: The modern spelling that the whole course uses, with the one mistake that everybody makes in each
 keywords:
   [
+    "es6",
+    "async await",
+    "arrow functions",
+    "destructuring",
+    "modules",
     "javascript",
     "the powa project",
-    "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+For a long time JavaScript hardly changed, and in 2015 a version called _ES6_ changed nearly everything. Since then there is a small update each year, and people call all of it "modern JavaScript". This page is a list of what we use, in the order in which it will probably confuse you.
+
+## Names
+
+```js
+const total = 15400
+let attempts = 0
+```
+
+`const` is a name that will always point to the same thing, `let` is one that may change. Begin with `const`, and change it to `let` when you have a reason. If you find `var` in old code, it is the version from before 2015, and it ignores the curly brackets around it. Each of these functions should remember its own number:
+
+```js
+const functions = []
+for (var i = 0; i < 3; i++) functions.push(() => i)
+functions.map((f) => f()) // [3, 3, 3]
+```
+
+With `let` the answer is `[0, 1, 2]`. There is no reason to write `var` any more.
+
+## Short Functions
+
+```js
+const formatCents = (cents) => (cents / 100).toFixed(2)
+
+function formatCents(cents) {
+  return (cents / 100).toFixed(2)
+}
+```
+
+The two do the same. An _arrow function_ without curly brackets returns its result, and with them you have to write `return`. It is the most common mistake here, `(cents) => { cents / 100 }` returns `undefined` and does not say a word about it.
+
+We use the short form for small functions that are handed to another one, as in `expenses.filter((e) => e.amount_cents > 5000)`, and the long form for everything that deserves a name.
+
+## Text With Gaps
+
+```js
+const message = `Saved as number ${id}`
+```
+
+Backticks allow you to put values into a text, and to write it over several lines. It is so comfortable that people build SQL with it, and you know [how that ends](/docs/course/part2/never-trust-the-input).
+
+## Taking Things Apart
+
+```js
+const { spent_on, category, note = "" } = expense
+const [first, second] = expenses
+```
+
+This is called _destructuring_. The first line creates three names from the fields of an object, and `note` has a value in case it is missing. The second one takes the first two from a list. You will often see it in the brackets of a function, `function toRow({ category, note })`, which says at a glance what the function needs.
+
+## Three Dots
+
+```js
+const changed = { ...expense, amount_cents: 4000 }
+const longer = [newest, ...expenses]
+const { password_hash, ...user } = row
+```
+
+In the first two lines the dots mean "everything that is in there", so we get a new object with one difference, and a new list with one more. In the last line they mean "everything that is left", so `user` has all the fields except for the hash. The order matters, in `{ amount_cents: 4000, ...expense }` the old amount would win.
+
+## Is There Anything
+
+```js
+const limit = query.limit ?? 50
+const name = expense.shop?.name
+```
+
+`??` takes the right side when the left one is `null` or `undefined`. Older code uses `||` for this, which also replaces `0` and an empty text. `0 || 50` is 50, and somebody has just lost a zero. `?.` stops politely when there is nothing on its left, instead of the famous `Cannot read properties of undefined`.
+
+Do not write `?.` everywhere to be safe. If a shop always has to be there, the error is telling you something, and with `?.` you would never hear it.
+
+## Files That Know Each Other
+
+```js
+import { formatCents } from "./money.js"
+
+export function toCents(text) {}
+```
+
+Each file is a _module_ with its own names, and only what you export can be seen from outside. In Node you need `"type": "module"` in your `package.json`, and the ending of the file. In old projects you will find `require("./money")`, which is the way Node did it before there was a standard.
+
+## Waiting
+
+This is the one that takes the longest to understand, and nearly everything in this course depends on it. Some things take time, a query, a request, a file. JavaScript does not stop for them. It gives you a _promise_, a thing that will have a value later, and `await` means "go on when it is there".
+
+```js
+async function show() {
+  const expenses = await listExpenses()
+  console.log(expenses.length)
+}
+```
+
+`await` is only allowed in a function that is marked with `async`, or at the top of a module. If you forget it, `expenses` is a promise, a promise has no `length`, and you see `undefined`.
+
+When things do not depend on each other, start all of them and wait once:
+
+```js
+const [expenses, totals] = await Promise.all([api.list(), api.totals()])
+```
+
+Now the trap. Add up three numbers that arrive a little later:
+
+```js
+const numbers = [1, 2, 3]
+let sum = 0
+numbers.forEach(async (n) => {
+  sum += await fetchNumber(n)
+})
+console.log(sum) // 0
+```
+
+It says 0, because `forEach` does not wait for anybody. If you look a moment later, you might expect 6. We have tried it, and it is 3. All three functions read `sum` while it was still 0, then waited, and each of them wrote its own result over the others. You have seen this accident with a wallet in Part II, and with three coffees in Part V.
+
+![All three read 0, wait, and write their own result, so only the last one is left](/images/programming/for-each-does-not-wait.svg "The same accident again")
+
+A normal loop does wait:
+
+```js
+for (const n of numbers) {
+  const value = await fetchNumber(n)
+  sum += value
+}
+console.log(sum) // 6
+```
+
+## Checkpoint
+
+What does each of these print? Decide first, then try them with `node`.
+
+1. `console.log([1, 2, 3].map((n) => { n * 2 }))`
+2. `console.log(0 || "nothing", 0 ?? "nothing")`
+3. `console.log({ a: 1, ...{ a: 2 } })`
+
+<details>
+<summary>Answer</summary>
+
+1. `[undefined, undefined, undefined]`, there are curly brackets and no `return`.
+2. `nothing 0`, only `??` respects the zero.
+3. `{ a: 2 }`, the later one wins.
+
+</details>
+
+## What Comes Next
+
+If you want the complete list of what the language can do, [MDN](https://developer.mozilla.org/en-US/docs/Web/JavaScript) is the best place, and it is written by the people who build the browsers. When you are tired of finding these traps by running into them, continue with [TypeScript](/docs/programming/typescript).

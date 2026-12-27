@@ -1,15 +1,150 @@
 ---
 title: React - Hooks
-description: This article shows course contents of The POWA Project
+description: The four hooks that you need, the two rules, and why a component remembers the past
 keywords:
   [
-    "javascript",
+    "react hooks",
+    "usestate",
+    "useeffect",
+    "useref",
+    "custom hooks",
+    "state management",
     "the powa project",
-    "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+A component is a function, and a function forgets everything when it is finished. _Hooks_ are the way to give it a memory and a connection to the outside. There are more than a dozen of them, four are enough for most applications, and we only needed two for our tracker.
+
+| Hook        | What it is for                                     | A sign that it is the wrong one                  |
+| ----------- | -------------------------------------------------- | ------------------------------------------------ |
+| `useState`  | A value that is visible on the screen              | You could calculate it from something else       |
+| `useEffect` | Keeping something outside of React in step with it | There is nothing outside of React involved       |
+| `useRef`    | A value to remember that is not visible            | You change it and wonder why the screen does not |
+| `useMemo`   | Not repeating an expensive calculation             | You have never measured whether it is expensive  |
+
+## A Memory
+
+```tsx
+const [amount, setAmount] = useState("")
+```
+
+You get the current value and a function that replaces it. The value does not change in the middle of a function. It is a photograph from the moment when the page was drawn, and `setAmount` orders a new photograph:
+
+```tsx
+setCount(count + 1)
+setCount(count + 1)
+setCount(count + 1)
+```
+
+This adds 1 and not 3. In all three lines `count` is the same number from the same photograph. If the new value depends on the old one, hand over a function, and React calls it with the latest value:
+
+```tsx
+setCount((current) => current + 1)
+```
+
+Keep the memory small. If you have the expenses, you do not need the total, the number of expenses or the most expensive one in the state, you can calculate them while you describe the page. Two pieces of state that belong together will disagree one day.
+
+## The World Outside
+
+```tsx
+useEffect(() => {
+  document.title = `${count} expenses`
+}, [count])
+```
+
+An effect runs after the page has been drawn, and again whenever something in the list at the end has changed. Without the list it runs after every drawing, and with an empty list only once.
+
+The name is a little misleading, "keep in step" would be a better one. Do not think "when `count` changes, do this". Think "the title of the window should always match `count`". It helps with the second half of the story, because what has been started must be ended:
+
+```tsx
+useEffect(() => {
+  const timer = setInterval(refresh, 60_000)
+  return () => clearInterval(timer)
+}, [refresh])
+```
+
+The function that you return is called before the effect runs again, and when the component disappears. Without it, you start a new timer each time and never stop the old one. After an hour there might be sixty of them.
+
+During development React runs every effect twice, start, stop, start, to find out whether you have thought of the ending.
+
+Most effects that people write should not exist. If something happens because of a click, put it into the function for the click. If it can be calculated, calculate it. What is left are timers, connections, and the title of the window. Loading data belongs here as well, together with the [late answers](/docs/course/part5/state-and-forms) that you have to throw away.
+
+## The Two Rules
+
+Hooks have no names. React only knows that this is the first one, this is the second one, and so on, so the order has to be the same each time.
+
+1. Call them at the top of a component, never inside of an `if` or a loop.
+2. Call them from a component or from another hook, and nowhere else.
+
+If you put one into an `if`, the third hook suddenly becomes the second one, and gets the memory of its neighbour. The plugin `eslint-plugin-react-hooks` finds both mistakes, and it also notices when something is missing in the list of an effect. If you only ever install one rule for React, take this one.
+
+## Your Own Hooks
+
+A function that uses hooks is a hook. It is the best way to give a name to a piece of behaviour and to get it out of the component:
+
+```tsx
+export function useDebounced<Value>(value: Value, ms: number): Value {
+  const [settled, setSettled] = useState(value)
+
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms)
+    return () => clearTimeout(timer)
+  }, [value, ms])
+
+  return settled
+}
+```
+
+While somebody is typing "coffee", the value changes six times. `useDebounced(text, 300)` changes once, when they have stopped for 300 milliseconds. Give this one to your search, and there is one request instead of six. Read it again and look at the function that is returned, each new letter stops the timer of the one before.
+
+![Each letter stops the timer of the letter before, so only the last one gets through](/images/programming/debounce.svg "Six letters, one request")
+
+Two components that use the same hook share the behaviour and not the memory. Each of them has its own.
+
+## When Do You Need More
+
+Sooner or later somebody will suggest a library for the state. Before you say yes, ask what kind of state you are talking about.
+
+| Kind of state                                | Where it belongs                                         |
+| -------------------------------------------- | -------------------------------------------------------- |
+| What somebody is typing                      | `useState`, in the smallest component that needs it      |
+| Which category is selected                   | The nearest component above all that need it             |
+| Expenses, totals, everything from the server | On the server. Use a hook like ours, or _TanStack Query_ |
+| Who is logged in, which language             | `useContext`, it changes rarely and everybody needs it   |
+| What is left                                 | _Zustand_ or _Redux_, if there really is something left  |
+
+In most applications the third row is by far the largest. If you put it into a library for state, you have a second copy of your database, and you have to keep it in step by hand, which is the problem that we wanted to get rid of.
+
+## Checkpoint
+
+There are three mistakes in this component. Can you find them?
+
+```tsx
+export function Search({ onSearch }: { onSearch: (text: string) => void }) {
+  const [text, setText] = useState("")
+  const [length, setLength] = useState(0)
+
+  useEffect(() => {
+    setLength(text.length)
+  }, [text])
+
+  if (text !== "") {
+    useEffect(() => {
+      setInterval(() => onSearch(text), 5000)
+    }, [text])
+  }
+
+  return <input value={text} onChange={(e) => setText(e.target.value)} />
+}
+```
+
+<details>
+<summary>Answer</summary>
+
+`length` does not belong in the state, `text.length` is always right and needs no effect. The second `useEffect` is inside of an `if`, which breaks the first rule. Its timer is never stopped, so each letter adds another one that searches for an old text every five seconds, until somebody closes the page.
+
+</details>
+
+## What Comes Next
+
+The official documentation at [react.dev](https://react.dev/learn) is excellent, and it has a page called "You Might Not Need an Effect" that is worth reading twice. If you came here from a lesson, go back to it, you know enough.

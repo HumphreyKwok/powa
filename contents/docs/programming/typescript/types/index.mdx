@@ -1,16 +1,166 @@
 ---
 title: TypeScript - Types
-
-description: This article shows course contents of The POWA Project
+description: The handful of types that do most of the work, and how to read a complaint
 keywords:
   [
-    "javascript",
+    "typescript types",
+    "union types",
+    "narrowing",
+    "generics",
+    "unknown",
+    "utility types",
     "the powa project",
-    "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+You can do astonishing things with types, there are people who have built a chess game with nothing else. You need about seven of these things, and this page is about them.
+
+## Things and Lists
+
+```ts
+type Expense = {
+  id: number
+  spent_on: string
+  amount_cents: number
+  note: string | null
+}
+
+const expenses: Expense[] = []
+```
+
+A type gets a name, and describes which fields there are. `Expense[]` is a list of them. You only have to write a type where TypeScript cannot know it, mainly for what goes into a function. For `const limit = 50` it can see for itself that this is a number.
+
+What counts is the shape and not the name. Everything with the right fields is an `Expense`, whoever has created it. This also means that a type does not protect you from mixing up two numbers. If you write `type Cents = number` and `type Id = number`, you can still put an id where the cents belong, and nobody complains.
+
+## One or the Other
+
+The vertical line means "or", and it is the most useful character in the whole language. `string | null` is a text or nothing, and TypeScript insists that you deal with both:
+
+```ts
+const length = (expense: Expense) => expense.note.length
+```
+
+```text
+'expense.note' is possibly 'null'.
+```
+
+It has found an accident that would have happened with the first expense without a note. Ask first, and it is satisfied:
+
+```ts
+if (expense.note !== null) {
+  expense.note.length // it knows that this is a text
+}
+```
+
+This is called _narrowing_. TypeScript follows your `if`, and knows less and less possibilities the further you go. You do not have to tell it anything, the check that makes the program safe also convinces the checker.
+
+## Impossible Situations
+
+A page loads something. It might be loading, it might have failed, or it is there. Most people write it like this:
+
+```ts
+type Result = { isLoading: boolean; message?: string; cents?: number }
+```
+
+What does it mean when `isLoading` is true and there is a message as well? Nobody knows, and the type allows it. Describe the three situations instead:
+
+```ts
+type Result =
+  | { status: "loading" }
+  | { status: "failed"; message: string }
+  | { status: "loaded"; cents: number }
+```
+
+`"loading"` is a type here, the text with exactly this content. Now there is no way to have a message and a result at the same time. If you try to use `cents` without asking for the status, you hear about it:
+
+```text
+Property 'cents' does not exist on type 'Result'.
+```
+
+![Three situations with their own fields, and after asking for the status only one of them is left](/images/programming/three-situations.svg "Ask, and the possibilities become fewer")
+
+A good type does not describe everything that could happen, it makes the nonsense impossible to write down. You know the idea from the tables in Part I.
+
+## Two Ways to Say Anything
+
+`any` and `unknown` both accept every value, and they are opposites.
+
+```ts
+const careless: any = JSON.parse('{"cents": "38"}')
+careless.cents.toFixed(2) // no complaint, and it crashes
+
+const careful: unknown = JSON.parse('{"cents": "38"}')
+careful.cents // 'careful' is of type 'unknown'.
+```
+
+`any` switches the checker off, for this value and for everything that is made from it. `unknown` says "I do not know what this is", so you have to find out before you can use it. For everything that comes from outside, `unknown` is the honest one.
+
+## A Gap in the Type
+
+What does a function return that takes the first element of a list? It depends on the list.
+
+```ts
+function first<Item>(items: Item[]): Item | undefined {
+  return items[0]
+}
+
+first([1, 2]) // number | undefined
+```
+
+`Item` is a gap that is filled in when somebody calls the function. These are called _generics_. You will use them much more often than you will write them, in `useState<Expense[]>([])` or `pool.query<Expense>(...)`, where you fill in the gap yourself. Write your own when you notice that you are copying a function only to change a type.
+
+## Types From Types
+
+A new expense is an expense without a number. You could write it down a second time, and the two would drift apart one day. It is better to derive it:
+
+```ts
+type NewExpense = Omit<Expense, "id">
+type Change = Partial<NewExpense>
+```
+
+| Helper          | What you get                                          |
+| --------------- | ----------------------------------------------------- |
+| `Omit<T, "id">` | Everything except for `id`                            |
+| `Pick<T, "id">` | Only `id`                                             |
+| `Partial<T>`    | The same fields, and each of them may be missing      |
+| `Record<K, V>`  | An object with keys of one type and values of another |
+| `ReturnType<F>` | Whatever this function returns                        |
+
+## How to Read a Complaint
+
+The messages can be long, and there is a way through them. Read the last line first. The first one tells you which two large things do not fit together, and each line below goes one step deeper, until the last one names the field.
+
+Then ask who is right. Sometimes the code is wrong, and sometimes the description is. It is tempting to end the discussion with `as` or `any`, and it works, in the same way as taking the battery out of a smoke detector.
+
+## Checkpoint
+
+Change `Result` so that a failed result also says whether it is worth trying again. Then write a function that returns a sentence for each of the three situations, without a single `as`.
+
+<details>
+<summary>Answer</summary>
+
+```ts
+type Result =
+  | { status: "loading" }
+  | { status: "failed"; message: string; canRetry: boolean }
+  | { status: "loaded"; cents: number }
+
+function describe(result: Result): string {
+  switch (result.status) {
+    case "loading":
+      return "One moment"
+    case "failed":
+      return result.canRetry ? `${result.message}, try again` : result.message
+    case "loaded":
+      return formatCents(result.cents)
+  }
+}
+```
+
+Now add a fourth situation to the type and do not touch the function. TypeScript complains that the function does not always return a text. It has found the place that you would have forgotten.
+
+</details>
+
+## What Comes Next
+
+This is all you need for the course, and probably for a good part of your working life. The official [handbook](https://www.typescriptlang.org/docs/handbook/intro.html) has the rest. In [React](/docs/programming/react) you will see most of these types again.

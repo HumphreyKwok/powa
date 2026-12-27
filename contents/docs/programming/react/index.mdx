@@ -1,15 +1,75 @@
 ---
 title: React
-description: This article shows course contents of The POWA Project
+description: What happens between your code and the screen, and why you should not care most of the time
 keywords:
   [
-    "javascript",
+    "react",
+    "rendering",
+    "virtual dom",
+    "components",
+    "jsx",
     "the powa project",
     "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## The Problem
+
+The screen has to follow the data. It sounds like a small task, and it is where most of the mistakes in a frontend are made. You change something in the data, you change the page to match it, and one day you forget one of the places. [Part V](/docs/course/part5/the_old_fashioned-react) begins with a total that is wrong for exactly this reason.
+
+## The Option
+
+We describe how the page should look for any given data, and let a library work out what has to change. This approach is called _declarative_, and _React_ is the option we pick.
+
+## The Why
+
+| What we get                                         | What we pay                                                |
+| --------------------------------------------------- | ---------------------------------------------------------- |
+| The screen cannot disagree with the state           | The state has to be thought through first                  |
+| Pieces that can be built and tested on their own    | About 69 kB, compressed, before our own code does anything |
+| Text from a user is always treated as text          | A build step between your code and the browser             |
+| More libraries, answers and jobs than anywhere else | More opinions than anywhere else as well                   |
+
+## Three Steps
+
+Everything React does can be told in three steps. Most of the confusion about it comes from mixing them up.
+
+1. **Something changes the state.** Somebody calls a function like `setExpenses`.
+2. **React calls your components.** They return a new description of the page. This is called _rendering_, and nothing on the screen has changed yet.
+3. **React compares and corrects.** It compares the new description with the last one, and changes only the differences in the real page.
+
+![A change of the state makes React call the components, compare the descriptions, and correct the page](/images/programming/react-three-steps.svg "Change, describe, correct")
+
+The word _virtual DOM_, which you will hear a lot, is a name for these descriptions. They are ordinary objects, creating them is cheap, and touching the real page is not.
+
+It follows that a component is called often, and that it should not do anything except for describing. If you send a request in the middle of a component, you send one for each rendering. If you change a variable outside of it, the result depends on how often React felt like calling it. React calls this being _pure_: the same data, the same description, and nothing else.
+
+## JSX Is a Function Call
+
+```tsx
+<li key={id}>{category}</li>
+```
+
+It looks like HTML, and it is translated into a function call that returns an object. This explains some of its strange rules. There can only be one element at the top, because a function returns one thing. It is `className` and not `class`, because `class` already has a meaning in JavaScript. And what is between curly brackets has to be a value, so you can write `isOpen ? "Close" : "Open"` and not an `if`.
+
+## Keys
+
+When you show a list, React has to know which row is which. If you delete the first of three rows, did the first one disappear, or have all three changed their text and the last one disappeared? Both explanations lead to the same picture. The `key` tells it who is who.
+
+Use something that belongs to the data, such as the id from the database. The position in the list is not a good key, because it changes when a row is deleted, and then the memory of a row ends up in its neighbour. You will notice it on the day when there is an input in each row, and what somebody has typed jumps to another one.
+
+## When It Is Slow
+
+It rarely is. Calling a component a hundred times more than necessary does not matter if it takes a few microseconds. When something really is slow, open the developer tools of React and use the _Profiler_, which shows what has been called and how long it took. People like to spread `useMemo` and `memo` over their code in advance, and it is the index on every column again, a price without a reason.
+
+## The Alternatives
+
+_Vue_ and _Svelte_ follow the same idea with other words. _Solid_ looks like React and updates single values without calling the component again. If your team knows one of them, the knowledge from this course fits as well.
+
+You could describe the page _on the server_ and send finished HTML, with or without a little JavaScript on top. For pages that people mostly read, it is usually the better trade.
+
+You could change the page _by hand_, as in Part IV. It is good enough as long as each piece of data appears in one place.
+
+## What Comes Next
+
+A component that only describes would be boring. It needs a memory and a connection to the world outside, and both of them are in [React Hooks](/docs/programming/react/hooks).
