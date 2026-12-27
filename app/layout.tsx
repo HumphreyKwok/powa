@@ -39,9 +39,6 @@ export const metadata: Metadata = {
       url: `${baseUrl}${image.url}`,
     })),
   },
-  alternates: {
-    canonical: baseUrl,
-  },
 }
 
 export default function RootLayout({
