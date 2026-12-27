@@ -1,0 +1,284 @@
+---
+title: A Database of Your Own
+description: Run PostgreSQL in a container, pull the plug on it, delete it, and find out what survives
+keywords:
+  [
+    "docker compose",
+    "postgresql",
+    "docker volume",
+    "write-ahead log",
+    "crash recovery",
+    "pg_dump",
+    "backup",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+Everything you did in the last four articles was correct, and pressing the reload button deletes it.
+
+Try it if you like. Go back to [Designing the Tables](/docs/course/part1/designing-the-tables), press reload, start the database again and ask for your expenses. PostgreSQL has never heard of them. The rules you wrote could stop an expense in category 99, but they could not stop the whole database from disappearing.
+
+The reason is where the data lived. The database in the page keeps everything in the memory of your browser, memory is fast, and it forgets everything when the program that owns it is closed. An expense tracker that forgets your expenses every evening is not very useful, so the data has to outlive the program that manages it. By the end of this article we will have killed the database, deleted it, and still have our coffee.
+
+## The Option
+
+We need a PostgreSQL that keeps running and writes to a disk. You could install it directly on your computer, but its version, its settings and its leftovers would become a part of your computer too. We will run it in a _container_ instead, with the data in a _volume_. A container is a program that brings its own files with it, and a volume is a piece of storage that lives outside the container. If you have never used one, have a look at the [Docker](/docs/tooling/docker) page first, and the [Setup](/docs/introduction/setup) page tells you how to install it.
+
+## The Why
+
+| What we get                                                | What we pay                                                     |
+| ---------------------------------------------------------- | --------------------------------------------------------------- |
+| The data stays when the program stops                      | More I/O, every change is written to a log first                |
+| The same version for you, your colleague and the server    | A download the first time, and Docker running in the background |
+| A broken database can be thrown away and created again     | One more layer to look into when something goes wrong           |
+| The whole setup is written down in a file that we can keep | You have to know which command only throws away the container   |
+
+The constraint behind this is durability. When we wrote down the [constraints](/docs/introduction/tradeoffs) of the expense tracker, the answer to "what could we afford to lose" was nothing that has been saved. We are going to test that promise instead of trusting it.
+
+## Three Files
+
+Create a folder called `expense-tracker` and put these three files in it. The second one should look familiar, you wrote it two articles ago, with the index from the last one added at the end.
+
+<Tabs defaultValue="compose" className="pt-5 pb-1">
+  <TabsList>
+    <TabsTrigger value="compose">compose.yaml</TabsTrigger>
+    <TabsTrigger value="schema">schema.sql</TabsTrigger>
+    <TabsTrigger value="seed">seed.sql</TabsTrigger>
+  </TabsList>
+  <TabsContent value="compose">
+
+```yaml
+services:
+  db:
+    image: postgres:19
+    environment:
+      POSTGRES_USER: powa
+      POSTGRES_PASSWORD: powa_local_only
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql
+      - ./schema.sql:/docker-entrypoint-initdb.d/1-schema.sql:ro
+      - ./seed.sql:/docker-entrypoint-initdb.d/2-seed.sql:ro
+
+volumes:
+  db-data:
+```
+
+  </TabsContent>
+  <TabsContent value="schema">
+
+```sql
+create table categories (
+  id int generated always as identity primary key,
+  name text not null unique
+);
+
+create table expenses (
+  id int generated always as identity primary key,
+  spent_on date not null,
+  amount_cents int not null check (amount_cents > 0),
+  note text,
+  category_id int not null references categories (id)
+);
+
+create index expenses_spent_on_idx on expenses (spent_on);
+```
+
+  </TabsContent>
+  <TabsContent value="seed">
+
+```sql
+insert into categories (name) values ('coffee'), ('transport'), ('food');
+
+insert into expenses (spent_on, amount_cents, note, category_id) values
+  ('2027-03-03', 3800, null, 1),
+  ('2027-03-03', 1200, 'bus', 2),
+  ('2027-03-04', 4200, 'Starbucks', 1),
+  ('2027-03-05', 6500, 'lunch', 3),
+  ('2027-03-08', 3600, null, 1),
+  ('2027-03-09', 1150, 'train', 2),
+  ('2027-03-13', 21800, 'groceries', 3),
+  ('2027-04-01', 3800, null, 1);
+```
+
+  </TabsContent>
+</Tabs>
+
+The `compose.yaml` file describes what we want to run. It asks for version 19 of PostgreSQL, creates a user called `powa`, and opens port 5432 to your own computer only. The `db-data` line keeps the data in a volume. The last two lines hand over your SQL files, PostgreSQL runs them once when it starts with an empty volume. Remember the word "once", it will come back in the exercises.
+
+<Note title="About that password" type="warning">
+  It is written in plain text and published on this website, which is fine for a
+  database that only your own computer can reach. Never reuse it for anything
+  online, we will handle real secrets when we deploy.
+</Note>
+
+Start it with the following command. The first run takes a while since it has to download PostgreSQL.
+
+```bash
+docker compose up -d
+```
+
+## Checkpoint
+
+Ask your own database how much you spent on each category. If it complains about a missing table, give it a few seconds to finish starting and try again.
+
+```bash
+docker compose exec db psql -U powa -c "
+  select c.name, sum(e.amount_cents)
+  from expenses e
+  join categories c on c.id = e.category_id
+  group by c.name
+  order by sum(e.amount_cents) desc;"
+```
+
+You should see the same numbers as in the page:
+
+```text
+   name    |  sum
+-----------+-------
+ food      | 28300
+ coffee    | 15400
+ transport |  2350
+(3 rows)
+```
+
+`psql` is the terminal client of PostgreSQL. If you leave out the `-c` and everything after it, you get a prompt where you can type any SQL from the last four articles. Type `\d expenses` to see your table with all of its rules, and `\q` to leave.
+
+While you are there, ask it how much space the database takes:
+
+```sql
+select pg_size_pretty(pg_database_size('powa'));
+```
+
+It is about 8 MB for eight expenses, so roughly one megabyte per purchase. The rows themselves are only a few hundred bytes. The rest is what PostgreSQL needs to know about itself, its own tables, types and functions, and it hardly grows when your data does. It is a fixed price, which looks absurd with eight rows and disappears with 200,000 of them.
+
+## Pull the Plug
+
+Let's see if our database keeps its promise. Add an expense of your own so you can recognise it later, then kill the database right after it. `kill` does not ask the program to finish its work, it is the closest thing to pulling the plug.
+
+```bash
+docker compose exec db psql -U powa -c "
+  insert into expenses (spent_on, amount_cents, note, category_id)
+  values ('2027-04-02', 4500, 'mine', 1);"
+docker compose kill db
+```
+
+Start it again, look for your expense, then read what the database has to say about the accident. Whenever a query fails right after a start in this article, wait a few seconds and run it again.
+
+```bash
+docker compose up -d
+docker compose exec db psql -U powa -c "select * from expenses where note = 'mine';"
+docker compose logs db
+```
+
+The expense is there. Near the end of the log you should find two lines like these:
+
+```text
+LOG:  database system was interrupted; last known up at ...
+LOG:  database system was not properly shut down; automatic recovery in progress
+```
+
+This is what the log from the last article is for. Writing to the right page of the right table takes time, so PostgreSQL first writes a short note at the end of its _write-ahead log_, waits until the note is really on the disk, and only then tells you that the expense is saved. After a crash it reads the notes again and repeats whatever is missing. You paid for this with 140 kB per thousand expenses, and this is the moment when you get something back.
+
+## Delete It
+
+A crash is one thing, what if the container itself is gone? Remove it completely, create a new one, and look for your expense again.
+
+```bash
+docker compose down
+docker compose up -d
+docker compose exec db psql -U powa -c "select * from expenses where note = 'mine';"
+```
+
+It is still there, although the container that stored it no longer exists. The data was never inside the container, it was in the volume.
+
+There is one more level, and this time your expense will not survive it, so let's make a copy first. `pg_dump` writes the whole database into a file, as a list of SQL statements that would create it again.
+
+```bash
+docker compose exec db pg_dump -U powa --clean --if-exists -f /tmp/backup.sql powa
+docker compose cp db:/tmp/backup.sql backup.sql
+```
+
+Open `backup.sql` in your editor, you will recognise most of it. Now do the same thing as before with one extra word, and think about what you expect before you run it.
+
+```bash
+docker compose down --volumes
+docker compose up -d
+docker compose exec db psql -U powa -c "select * from expenses where note = 'mine';"
+```
+
+This time it is gone, and only the rows from `seed.sql` came back. The two commands are almost identical, one of them replaces a container and the other one deletes your data. PostgreSQL could not protect you from this, its log was in the same volume and it was deleted as well.
+
+The copy was not in the volume, so bring it back:
+
+```bash
+docker compose cp backup.sql db:/tmp/backup.sql
+docker compose exec db psql -U powa -f /tmp/backup.sql
+docker compose exec db psql -U powa -c "select * from expenses where note = 'mine';"
+```
+
+Your coffee has survived a crash, a deleted container and a deleted volume.
+
+![Closing the tab loses the memory, a crash is repaired by the log, a deleted container leaves the volume, and only a copy somewhere else survives a deleted volume](/images/course/part1/what-survives.svg "What survives what")
+
+Each layer protects you from one kind of accident and not from the next one. A volume is not a backup, and a backup on the same computer would not help you if the computer is stolen. Where to stop is a question of constraints again, how much could you afford to lose, and how much are you willing to pay for it? For now a file next to your code is good enough, we will come back to this in Part VII when there are real users.
+
+## The Alternatives
+
+You could _install PostgreSQL directly_. There is no Docker to learn, it uses less memory, and it is slightly faster on macOS and Windows. You pay for it later, when two projects need two different versions, or when your colleague has another one and the same query behaves differently.
+
+You could rent a _hosted database_ from a cloud provider. Somebody else takes care of the updates, the backups and the broken disks, which is worth a lot when the data belongs to your customers. In return, you pay every month, every query has to travel over the network, and you cannot work on a plane. For learning it also hides exactly the parts we wanted to see.
+
+You could use _SQLite_ and have no server at all. The database is a single file, and making a backup means copying it while nobody is writing. For an application on one phone or one laptop it is probably the best deal in this list. We need a database that several programs could reach at the same time, so it is not for us.
+
+## Exercises
+
+1. **Extend.** The password is written in `compose.yaml`, which will be in your Git repository one day. Move it out of the file.
+
+<details>
+<summary>Answer</summary>
+
+Create a file called `.env` next to `compose.yaml`:
+
+```bash
+POSTGRES_PASSWORD=powa_local_only
+```
+
+Then refer to it in `compose.yaml`:
+
+```yaml
+environment:
+  POSTGRES_USER: powa
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+```
+
+Docker Compose reads `.env` on its own, `docker compose config` shows you the result. Add `.env` to your `.gitignore`, otherwise you have only moved the problem to another file.
+
+</details>
+
+2. **Diagnose.** Your colleague adds a new column to `schema.sql`, runs `docker compose restart`, and the column is not there. There is no error message anywhere. What happened?
+
+<details>
+<summary>Answer</summary>
+
+PostgreSQL only runs those files when it starts with an empty volume. The volume already had data in it, so the new `schema.sql` was never read. The same thing would happen if you changed the password in the first exercise.
+
+Your colleague could delete the volume and lose the data, or change the existing table with `alter table`. On a real system only the second one is acceptable, which is why teams keep every change to their tables in numbered files called _migrations_. We will write some in Part II.
+
+</details>
+
+3. **Defend.** Someone says that a container is too much trouble for a single database. Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Start with the problem, which is data that has to outlive the program, and not with Docker. Separate the two decisions, the volume keeps the data and the container keeps your computer clean. Admit that a direct installation is good enough for one person with one project, then say what would change your mind, such as a second project, a second person or a server.
+
+</details>
+
+## What Comes Next
+
+You have a database that knows its rules, answers questions, and survives most accidents. It also has exactly one user interface, and that is you, typing SQL into a terminal. Your friends will not do that, however nicely you ask. In Part II we will write a program that talks to the database for them, and find out how one quote mark in a note could delete the whole table.

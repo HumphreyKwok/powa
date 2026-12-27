@@ -1,0 +1,183 @@
+---
+title: Designing the Tables
+description: A database that accepts an expense on 31 February, and the rules that teach it to say no
+keywords:
+  [
+    "database design",
+    "primary key",
+    "foreign key",
+    "constraints",
+    "data types",
+    "postgresql",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+On 31 February you spent about forty on coffee, and the database accepted it without a word. This is not a joke about the calendar, you can try it yourself. The table below stores everything as text, which is also how most spreadsheets are used.
+
+<SqlExercise id="a-table-that-accepts-anything" />
+
+There is an error at last, but look at when it comes and who gets it. The mistake was made in the first task, and the database said nothing. The complaint only arrives in the third one, when somebody wants to read a total. In real life there could be ten months between the two, and the person who has to fix it is rarely the person who wrote "about forty". Even if it is you, would you remember how much it was?
+
+![Without rules, a mistake made in March is found in December by the person who reads the report. With rules, the person who made it sees the error at once](/images/course/part1/who-finds-the-mistake.svg "The same mistake, found by two different people")
+
+A mistake does not become cheaper by hiding, it usually becomes more expensive every day. The question is how to find it on the day it is made.
+
+## The Option
+
+We are going to put the rules inside the database, so that a wrong record never gets in. PostgreSQL has three kinds of them, and we will use all three.
+
+- A **type** decides what a value could be. A `date` has to exist on the calendar, an `int` has to be a whole number.
+- A **key** decides how a row is identified and how the tables refer to each other.
+- A **constraint** decides everything else, for instance, an amount has to be above zero.
+
+The name is a little unfortunate, since we have been calling the non-functional requirements of our application [constraints](/docs/introduction/tradeoffs) too. The idea is the same, both of them tell you what is not allowed.
+
+## The Why
+
+In our expense tracker a wrong number is worse than a slow one, and we write only ten lines a day. This is what the deal looks like for us:
+
+| What we get                                                 | What we pay                                                          |
+| ----------------------------------------------------------- | -------------------------------------------------------------------- |
+| A wrong record is refused on the day it is made             | Every write is checked, including all the correct ones               |
+| The rules hold for every program that connects              | The error messages are written for programmers, not for users        |
+| A category is stored once, so renaming it is a single write | An expense on its own does not know the name of its category         |
+| Old rows can be trusted without checking them again         | The rules have to be decided early, changing them later is real work |
+
+The first row is the important one, we will measure how much those checks cost before the end of this article.
+
+## Ten Cents
+
+Let's begin with the smallest decision, how to write down an amount. Computers are surprisingly bad at decimals, if you ask JavaScript for `0.1 + 0.2`, the answer is `0.30000000000000004`. It looks harmless, so let's see what happens when there are ten thousand of them. The correct answer is exactly 1,000.
+
+<SqlExercise id="counting-money" />
+
+The first total is 999.9029, almost ten cents are missing, and no thief was involved. The type `real` stores numbers in binary, where 0.1 cannot be written down exactly, just as one third cannot be written down exactly in decimals. Each row is wrong by an amount too small to notice, and ten thousand of them are not small any more.
+
+This leaves us with two ways that are always exact. `numeric` is a decimal type made for this purpose, and it is a perfectly good choice for money. The other way is to avoid decimals entirely and store 38.00 as 3800 cents. We go with whole cents because they stay exact in every program we are going to write, not only in the database, and JavaScript would turn our decimals into the first kind again.
+
+## Two Tables
+
+A relational database keeps its data in _tables_. The columns describe what we store, and each row is one record. Every line in our notebook mixes two different things, the expense and the kind of expense, so we give each of them its own table.
+
+![A notebook with three expenses becomes two linked database tables](/images/course/part1/notebook-to-database.svg "From a notebook to two tables")
+
+Every row needs something to identify it, because two coffees on the same day at the same price are still two coffees. This is called the _primary key_, usually a number handed out by the database. The expenses table then stores the number of the category instead of its name, which is known as a _foreign key_. The database makes sure that the number points to a category that exists.
+
+Then come the remaining rules. A column marked as `not null` cannot be left empty, a `unique` one cannot repeat, and `check` accepts any condition you can think of. That is all we need to describe an expense.
+
+As an example, here is a table for books. It has nothing to do with our expenses, so I am not spoiling the exercise.
+
+```sql
+create table books (
+  id int generated always as identity primary key,
+  title text not null,
+  pages int check (pages > 0)
+);
+
+insert into books (title, pages) values ('The Hobbit', 310);
+```
+
+Now it is your turn. The database below is empty.
+
+<SqlExercise id="designing-the-tables" />
+
+The last task fails, and that is the whole point. A notebook would accept category 99 without a word, and you would find out in December when the totals do not add up.
+
+Keep the two `create table` statements somewhere, a text file called `schema.sql` would do. The database in this page will forget them, and you are going to need them again at the end of Part I.
+
+## Break It on Purpose
+
+The rules are in place, so let's lean on them and see what they do and what they cost. The next database already has your two tables and eight expenses in it.
+
+<SqlExercise id="leaning-on-the-rules" />
+
+Renaming the category was a single write to a single row. In the notebook you had to find seven spellings on eleven lines, and you could have turned a table into a coffee on the way. None of the expenses was touched here, they still say 1, and 1 is called drinks now.
+
+Deleting it was refused, because four expenses would have pointed at nothing. This protection works in both directions, you cannot refer to a category that does not exist, and you cannot remove one that somebody refers to.
+
+The last task is the bill. Look for the line that starts with `Trigger for constraint`, it says `calls=1000`. For every single row, PostgreSQL went to the categories table to check that number 1 is still there, a thousand times in a row. In our measurements this one rule took more than a third of the total time.
+
+It sounds terrible until you read the total, which is a few milliseconds for a thousand expenses. At our pace that is more than three months of purchases, so we are paying some microseconds per coffee to never see category 99 in a report. It is hard to find a cheaper insurance than that. If you were loading a hundred million rows overnight, you might do what many teams do in that situation, drop the rule first, load the data, and add the rule back at the end.
+
+## Checkpoint
+
+Here are five bad records. For each one, say which rule stops it, then open the answer.
+
+1. An expense without a date
+2. A purchase of -65.00
+3. An expense in category 99
+4. A second category called coffee
+5. A coffee on 31 February
+
+<details>
+<summary>Answer</summary>
+
+1. `not null` on `spent_on`
+2. `check (amount_cents > 0)`
+3. The foreign key, `references categories (id)`
+4. `unique` on `name`
+5. The type `date`, it would not even get as far as the other rules
+
+If you want to be certain, try each of them in the box above and read the error. PostgreSQL usually names the rule that was broken.
+
+</details>
+
+## The Alternatives
+
+You could write the same rules _in the application_ instead. The messages would be friendlier and the user would see them earlier, so we will do some of that later in the course. As the only protection it is weaker, the code will be rewritten a few times, other programs might connect to the same database, and someone will fix something by hand one evening. In practice it is common to do both, the application explains the rule and the database enforces it.
+
+You could keep _one wide table_ with the name of the category in every row. Reading becomes simpler and slightly faster, since there is nothing to put back together. In return, the same fact is stored thousands of times, and one day two of the copies will disagree. It is a reasonable trade for data that never changes after it is written, such as an old report.
+
+A _document database_ usually lets you write first and decide the shape later. That is comfortable at the beginning of a project, when you do not know the shape yet. The checks do not disappear, they move into every program that reads the data.
+
+Within our approach there are smaller choices as well. The list of categories could be an `enum`, a type with a fixed list of values, if your users are never allowed to add one. The number that identifies a row could be a random `uuid` if several databases have to hand out numbers without asking each other. None of them is wrong, they are answers to constraints that we do not have.
+
+## Exercises
+
+Use the box under Break It on Purpose, and press Reset first.
+
+1. **Extend.** You want to know whether you paid with cash or by card. Add a column called `paid_with` that accepts nothing else, and decide what should happen to the expenses that are already there.
+
+<details>
+<summary>Answer</summary>
+
+```sql
+alter table expenses
+  add column paid_with text not null default 'card'
+  check (paid_with in ('cash', 'card'));
+```
+
+The interesting word is `default`. The table already has eight rows, and a column that cannot be empty needs a value for all of them. Try the statement without it and PostgreSQL refuses. We have just claimed that every old expense was paid by card, which might not be true, so in a real system this is a question for your users and not for you.
+
+</details>
+
+2. **Diagnose.** The name of a category is `unique`, yet your colleague managed to add a second one called "Coffee". How did that happen, and how would you stop it?
+
+<details>
+<summary>Answer</summary>
+
+For a computer, "Coffee" and "coffee" are different values, exactly as they were in the notebook. The rule can compare the names in small letters instead:
+
+```sql
+create unique index categories_name_idx on categories (lower(name));
+```
+
+Try to add "Coffee" after that and it will be refused. You might also remember the coffee with a space at the end, `check (name = trim(name))` would take care of that one. A rule only stops what it describes, so it is worth thinking about what else people could type.
+
+</details>
+
+3. **Defend.** A colleague says that the form on the website checks everything already, so the rules in the database are a waste of time. Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+The form protects only the people who use the form. Mention at least one other way into the database, such as an import, a second program or a quick fix by hand. Then say what the rules cost, and that you measured it. You should also give the colleague some credit, since the form gives better messages, and it is worth keeping both.
+
+</details>
+
+## What Comes Next
+
+The database is strict now, and it is also hard to read. Ask it for your first coffee and it answers `1, 2027-03-03, 3800, NULL, 1`, which makes sense to nobody except the person who designed it. In [Asking Better Questions](/docs/course/part1/asking-better-questions) we will put the pieces back together, and meet a report that says you spent three times as much as you did.

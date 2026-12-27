@@ -1,0 +1,165 @@
+---
+title: Asking Better Questions
+description: A report that says you spent three times as much as you did, and what a join really does
+keywords:
+  [
+    "sql join",
+    "group by",
+    "left join",
+    "aggregate",
+    "reporting",
+    "postgresql",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+The report says that you spent 1,267.50 in March. You spent 422.50. Every row in the database is correct, there is no error message, and the answer is exactly three times too high.
+
+Someone added a third table to our expense tracker, it stores a budget for each category and each month. Then they wrote a query that reads the expenses and the budgets together. Run it, and compare it with the plain total.
+
+<SqlExercise id="a-total-three-times-too-high" />
+
+This is a common mistake in reports, and it is a dangerous one because nothing looks broken. We will find out what happened, but we need to know what a `join` does before we can blame it.
+
+The deeper reason is something we did ourselves. In the last article we split the notebook into two tables, so that every fact is stored only once. It is the right shape for writing, and a rather unfriendly one for reading, since an expense only tells you that it belongs to category 1. Before a human can use the data, somebody has to put the pieces back together. The question is who should do it, and how to do it without tripling your money.
+
+## The Option
+
+We let the database do it. A _join_ places rows from two tables side by side, `group by` sorts them into piles, and functions like `sum` turn each pile into a single number. We describe the answer that we want, and PostgreSQL works out the steps.
+
+The other way would be to fetch all the rows and do the calculation in our own program. It is a real alternative and we will come back to it at the end.
+
+## The Why
+
+| What we get                                         | What we pay                                                 |
+| --------------------------------------------------- | ----------------------------------------------------------- |
+| Only the answer has to travel, not all the rows     | The database works on every read                            |
+| The names are always the current ones               | A join for every question that needs a name                 |
+| A question nobody planned for can be answered today | A wrong join gives a wrong number without any error message |
+
+The first row is easy to underestimate. In the next article we will use a database with 200,000 expenses. If we sent all of them to a program as text, it would be about 5 MB for a single question, while the total of each category is three short lines. Both of them would be fast on your own computer. Over a network, with a few hundred people asking at the same time, they are very different.
+
+The last row is the price that most tutorials do not mention. We pay for the flexibility with our attention, so this article is mostly about paying attention.
+
+## Pairs
+
+Forget about databases for a moment. You have a stack of receipts on your desk, each of them has a small number in the corner, and there is a list of categories next to it. To read the receipts aloud to someone, you take the first one, look up its number on the list, and place the two side by side. Then you do the same with the next one.
+
+This is a join. For every row on the left, the database looks for the rows on the right that match, and each match becomes one row in the result. The condition after `on` decides what counts as a match:
+
+```sql
+select e.spent_on, c.name, e.amount_cents
+from expenses e
+join categories c on c.id = e.category_id;
+```
+
+The letters `e` and `c` are only short names for the two tables, so we do not have to write them in full every time.
+
+Now sort the receipts into piles, one for coffee, one for transport and one for food, and add up each pile separately. That is what `group by` does, and `sum` is the adding up. Once the rows are in piles, you can only ask for things that belong to the whole pile, such as its name or its total. Asking for the date of a pile makes no sense, and PostgreSQL would tell you so.
+
+<SqlExercise id="asking-better-questions" />
+
+Coffee in March is now 11600, or 116.00, while the first notebook told us 38.00. The coffees are the same and so is the person who drank them. The only difference is that we decided what counts as coffee before we wrote it down.
+
+## The Missing Category
+
+You have created a category called gym with the best intentions. Let's see what the report says about it.
+
+<SqlExercise id="the-missing-category" />
+
+The first report has three lines for four categories. It is easy to see why if you think in pairs, the gym has no expenses, so there is nothing to pair it with, and a row without a match disappears from the result. Nobody warns you about it, and in a longer report you would hardly notice.
+
+A `left join` keeps every row of the first table, with or without a match. The missing side is filled with `NULL`, which means "there is no value here", and it is not the same as zero. We turned it into a zero with `coalesce` because that is what a reader expects from a report about money.
+
+Which one is correct depends on the question. "Where did my money go" does not need the gym. "Which of my categories have I never used" is all about the gym, and a plain join would have hidden the only answer.
+
+## Finding the Extra Rows
+
+We are ready for the report from the beginning. A plain join drops the rows without a match, and you might already guess what it does with a row that has more than one.
+
+<SqlExercise id="finding-the-extra-rows" />
+
+Your first coffee was bought once, and the join returned it three times. The budgets table has a row for January, one for February and one for March, and all three of them belong to coffee. The condition only compared the category, so all three were a match. Every expense in the report was counted once for each month that has a budget.
+
+![One coffee is paired with the budgets of January, February and March, and becomes three rows of 38.00](/images/course/part1/one-coffee-three-pairs.svg "One coffee, three matches, three rows")
+
+The database was right again, we asked for every pair and we got every pair. Adding the month to the condition leaves one match for each expense, and the total goes back to 422.50.
+
+This also explains why the mistake survives for so long. When the budgets table was new it had only one month in it, so the report was correct. It became twice as high in February and three times as high in March, although nobody had changed the query.
+
+There is a simple habit against it. Before you add anything up, look at the rows without the `sum`, and count them. If eight expenses become twenty-four rows, stop there.
+
+## Checkpoint
+
+Write the report for March without looking at the last answer: the name of each category, what you spent and its budget. You should get this, the order of the lines does not matter.
+
+| name      | spent | budget |
+| --------- | ----- | ------ |
+| coffee    | 11600 | 10000  |
+| food      | 28300 | 30000  |
+| transport | 2350  | 5000   |
+
+Add up the second column by hand. If it is 42250, your join is fine, and coffee is the only category that went over its budget.
+
+## The Alternatives
+
+You could _do the calculation in the program_. Fetch the expenses, go through them in a loop and add them up. It is easier to read if you are more comfortable with JavaScript than with SQL, and it takes some work away from the database. You pay for it by moving every row through the network, and each program has to repeat the same calculation. For a few hundred rows that are on the screen anyway, it is good enough.
+
+You could _store the totals in advance_, in a table that is updated whenever an expense is added. Reading the report becomes a single step no matter how many expenses there are. In return, every write has to update two places, and a total could disagree with the rows it came from. Banks and online shops do this for good reasons, we do not have them at ten expenses a day.
+
+You could _copy the name into every row_, so there is nothing to join. We have seen this one already, it is the wide table from the last article, faster to read and easier to get wrong.
+
+All three make reading cheaper by moving the work somewhere else. It is worth knowing them because at some size a join will not be fast enough, and it is usually a much bigger size than people think.
+
+## Exercises
+
+1. **Extend.** Change the report from the checkpoint so that it only shows the categories that went over their budget. Use the last box.
+
+<details>
+<summary>Answer</summary>
+
+```sql
+select c.name, sum(e.amount_cents), b.amount_cents
+from expenses e
+join categories c on c.id = e.category_id
+join budgets b
+  on b.category_id = e.category_id and b.month = '2027-03-01'
+where e.spent_on >= '2027-03-01' and e.spent_on < '2027-04-01'
+group by c.name, b.amount_cents
+having sum(e.amount_cents) > b.amount_cents;
+```
+
+You should see one row, coffee with 11600 against 10000. `having` works like `where`, but it filters the piles instead of the receipts, so it runs after the adding up.
+
+</details>
+
+2. **Diagnose.** You want to know how many expenses each category has, so you run the query below in the box under The Missing Category. It says that the gym has one. Which one?
+
+```sql
+select c.name, count(*)
+from categories c
+left join expenses e on e.category_id = c.id
+group by c.name;
+```
+
+<details>
+<summary>Answer</summary>
+
+There is none. The `left join` kept a row for the gym and filled the side of the expense with `NULL`, and `count(*)` counts rows, whatever is in them. Write `count(e.id)` instead, it only counts the rows where the expense really exists, and the gym goes back to 0.
+
+</details>
+
+3. **Defend.** A colleague fetches all the expenses and adds them up in JavaScript, "because SQL is hard to read". Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Ask how many rows there are before you say anything else, because the answer depends on it. Mention what has to travel in both cases, and that the query describes the result while the loop describes the steps. Then be honest about the price, a wrong join does not complain. If the data is small and stays small, the loop is good enough, and you do not have to win the argument.
+
+</details>
+
+## What Comes Next
+
+Every query in this article was finished before you could lift your finger from the key, and that is not surprising with eight expenses. In [Measuring the Trade-off](/docs/course/part1/measuring-the-trade-off) we will ask the same kind of question to 200,000 of them, and count exactly how much work it takes.
