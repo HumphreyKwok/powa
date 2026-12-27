@@ -1,15 +1,270 @@
 ---
 title: Communicating With Backend
-description: This article shows course contents of The POWA Project
+description: The server says 500, fetch says nothing, and the page tells your user that everything has been saved
 keywords:
   [
+    "fetch",
+    "api client",
+    "html",
     "javascript",
+    "xss",
+    "error handling",
     "the powa project",
-    "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## The Problem
+
+The server has failed, and your program reports a success. You have not made a mistake in the logic, you have only trusted a function called `fetch`.
+
+Start your API with `node server.js`, and ask for something that does not exist:
+
+```js:optimist.js
+try {
+  await fetch("http://127.0.0.1:4000/api/expenses/99999", { method: "DELETE" })
+  console.log("Deleted")
+} catch {
+  console.log("Something is wrong")
+}
+```
+
+It prints `Deleted`. In the last article we took great care to answer with an honest `404`, and the first program that uses our API does not even look at it.
+
+`fetch` has its own idea of what an error is. It asks one question, "did an answer come back?", and there was an answer, it said no. A `404` and a `500` are both successful conversations with bad news in them. You only end up in `catch` when there was no answer at all, because the server is down or the network is gone.
+
+So there are two kinds of failure, and every program that talks to a server has to deal with both. If we leave it to each place in the code that calls `fetch`, we will forget it in one of them, and it will be the one where people save their money.
+
+## The Option
+
+We write one small file that is the only one allowed to call `fetch`. It knows the address of the API, turns every bad answer into a real error, and gives each request a name that makes sense to a human. Then we build two programs on top of it: a web page, and the command-line tool from Part II, which moves out of the database and becomes an ordinary client.
+
+`fetch` itself is a part of the language by now, both in the browser and in Node, so there is nothing to install.
+
+## The Why
+
+| What we get                                           | What we pay                                                     |
+| ----------------------------------------------------- | --------------------------------------------------------------- |
+| An error is an error, wherever it comes from          | One more file between the page and the server                   |
+| The page and the tool share the same code             | It has to work in two places, so it cannot use anything special |
+| When an address changes, there is one line to correct | The names in this file are another thing to agree on            |
+| The tool no longer needs the password of the database | It no longer works without the server                           |
+
+The last row is a bigger step than it looks. In Part II, everybody who wanted to use the tool needed the password to your database, and could have done anything with it. Now they need an address, and they can do exactly what the API allows.
+
+## One File That Talks
+
+Create a folder called `public`, it is for everything that the browser may see.
+
+```js:public/api.js
+export class ApiError extends Error {
+  constructor(status, message) {
+    super(message)
+    this.status = status
+  }
+}
+
+export function createApi(baseUrl = "") {
+  async function send(method, path, body) {
+    const response = await fetch(`${baseUrl}/api${path}`, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body && JSON.stringify(body),
+    })
+    if (response.ok) return response.status === 204 ? null : response.json()
+
+    const answer = await response.json().catch(() => ({}))
+    const message = answer.error ?? `The server answered ${response.status}`
+    throw new ApiError(response.status, message)
+  }
+
+  return {
+    list: (filter = {}) =>
+      send("GET", `/expenses?${new URLSearchParams(filter)}`),
+    totals: () => send("GET", "/totals"),
+    add: (expense) => send("POST", "/expenses", expense),
+    change: (id, amount_cents) =>
+      send("PATCH", `/expenses/${id}`, { amount_cents }),
+    remove: (id) => send("DELETE", `/expenses/${id}`),
+  }
+}
+```
+
+`response.ok` is true for every status that begins with 2. The line with `.catch(() => ({}))` might look careless, and it is there for a good reason. When something in front of our server fails, the answer is often a page of HTML and not our JSON, and we do not want an error about brackets to hide the real one.
+
+Now the tool. In `cli.js`, the imports from `src/expenses.js` and `src/db.js` go away, and one line replaces them:
+
+```js:cli.js
+import { createApi } from "./public/api.js"
+
+const api = createApi(process.env.API_URL ?? "http://127.0.0.1:4000")
+```
+
+Then replace the calls, `listExpenses(...)` becomes `api.list(...)`, `addExpense(...)` becomes `api.add(...)`, and so on. `pool.end()` at the bottom can go, there is no connection to close. Run `node cli.js list`, and everything looks as before, although the tool now knows as much about PostgreSQL as your phone does.
+
+## A Page
+
+The page is plain HTML. There is nothing in it that you need to install, and it will be the last time in this course that we can say so.
+
+```html:public/index.html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Expenses</title>
+    <script type="module" src="/page.js"></script>
+  </head>
+  <body>
+    <h1>Expenses</h1>
+    <p>Total: <strong id="total">...</strong></p>
+    <p id="message" role="status"></p>
+
+    <form id="add">
+      <label>Date <input name="spent_on" type="date" required /></label>
+      <label>Category <select name="category" id="categories"></select></label>
+      <label>Amount <input name="amount" inputmode="decimal" required /></label>
+      <label>Note <input name="note" /></label>
+      <button>Save</button>
+    </form>
+
+    <table>
+      <tbody id="list"></tbody>
+    </table>
+  </body>
+</html>
+```
+
+And the script that brings it to life:
+
+```js:public/page.js
+import { createApi } from "./api.js"
+
+const api = createApi()
+const find = (id) => document.getElementById(id)
+const formatCents = (cents) => (cents / 100).toFixed(2)
+
+function toRow({ spent_on, category, amount_cents, note }) {
+  const row = document.createElement("tr")
+  for (const text of [spent_on, category, formatCents(amount_cents), note]) {
+    const cell = document.createElement("td")
+    cell.textContent = text ?? ""
+    row.append(cell)
+  }
+  return row
+}
+
+async function refresh() {
+  const [expenses, totals] = await Promise.all([api.list(), api.totals()])
+  const cents = totals.reduce((sum, total) => sum + total.amount_cents, 0)
+  find("list").replaceChildren(...expenses.map(toRow))
+  find("total").textContent = formatCents(cents)
+  return totals
+}
+
+find("add").addEventListener("submit", async (event) => {
+  event.preventDefault()
+  const data = Object.fromEntries(new FormData(event.target))
+  const amount_cents = Math.round(Number(data.amount) * 100)
+  try {
+    await api.add({ ...data, amount_cents })
+    await refresh()
+    find("message").textContent = "Saved"
+  } catch (error) {
+    find("message").textContent = error.message
+  }
+})
+
+const totals = await refresh()
+const options = totals.map(({ category }) => new Option(category))
+find("categories").append(...options)
+```
+
+One line in `src/app.js` makes the server hand out these files, put it right after `express()`:
+
+```js:src/app.js
+app.use(express.static("public"))
+```
+
+Restart the server and open `http://127.0.0.1:4000`. It is not beautiful, but it is a complete application, with a database, a backend and a frontend, and you have written every line of it.
+
+![The page and the command-line tool ask the same API, and only the API knows the database](/images/course/part4/two-clients.svg "Two programs, one door")
+
+`Promise.all` in `refresh` deserves a word. The list and the totals do not depend on each other, so we ask for both at the same time. If each question takes 200 milliseconds on the road, five questions one after another took us about 1,000 milliseconds, and five questions at once about 200. You have learnt in Part III where the time goes, and this is the cheapest way to get some of it back.
+
+## Break It on Purpose
+
+There is a strange decision in `toRow`. We create each cell on its own and write into `textContent`, while a single line of HTML would be so much shorter:
+
+```js
+row.innerHTML = `<td>${spent_on}</td><td>${note}</td>`
+```
+
+Try it, use this line, and save an expense with the following note:
+
+```html
+<img src="x" onerror="alert('I am in')" />
+```
+
+Reload the page and there is a message from your note. It is not only a silly pop-up. Whoever wrote the note can now run any program in the browser of everybody who looks at the list, with everything that this person is allowed to do.
+
+You have seen this before. In Part II a note escaped into the SQL, and here it escapes into the HTML. It is called _cross-site scripting_, or XSS, and it is the same mistake in another language: gluing a stranger's text into something that will be executed. The answer is the same as well, keep the text separate and say that it is a text. `textContent` does that. Put it back, reload, and enjoy the strangest expense in your list.
+
+## Checkpoint
+
+1. The page shows your expenses, and the total is the same as `node cli.js total`.
+2. You add an expense in the page, and `node cli.js list` knows about it.
+3. You enter `-5` as the amount, and the page shows the message from the server.
+4. You stop the server and press Save. The page says something, even if it is not very friendly.
+5. The program from the beginning, rewritten with `createApi`, no longer says `Deleted`.
+
+## The Alternatives
+
+You could use a library such as _axios_ or _ky_. They turn bad answers into errors on their own, which is exactly what we have built, and they add a few more conveniences. Before `fetch` existed they were nearly unavoidable. Today they are a matter of taste.
+
+You could _generate the client_ from a description of the API, for example with _OpenAPI_. When there are a hundred addresses and five teams, nobody wants to write this file by hand. You pay with another tool, and with keeping the description up to date.
+
+You could _build the HTML on the server_ and send finished pages, as people have done since the beginning of the web. There is no client at all, and pages like this one would load faster. In return, every click means a new page, and your command-line tool would have nothing to talk to. It is good enough for more applications than most people would admit.
+
+## Exercises
+
+1. **Extend.** Add a button to each row that deletes the expense, and refresh the list afterwards.
+
+<details>
+<summary>Answer</summary>
+
+`toRow` needs the `id` as well, add it to the list in the curly brackets. Then, before `return row`:
+
+```js
+const button = document.createElement("button")
+button.textContent = "Delete"
+button.addEventListener("click", async () => {
+  await api.remove(id)
+  await refresh()
+})
+row.append(button)
+```
+
+What happens when the delete fails? Nothing on the screen, only a red line in the console. You would have to repeat the `try` and `catch` from the form. If you feel that this is going to become tiring, you are ready for Part V.
+
+</details>
+
+2. **Diagnose.** A colleague's page shows `Unexpected token '<'` whenever the server has a problem. There is no `<` in their code. Where does it come from?
+
+<details>
+<summary>Answer</summary>
+
+It is the first character of an HTML page. They call `response.json()` without looking at the status, and the answer was not JSON but an error page, most likely from something that stands in front of the server. The message is about the second problem and hides the first one. Look into the network tab to see what has really arrived.
+
+</details>
+
+3. **Defend.** Someone asks why your tool goes through the API when it could talk to the database directly, which would be faster. Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+They are right about the speed. Say who would need the password, and what else they could do with it. Mention that the rules in `src/input.js` would be skipped, or written a second time. A backup script that runs on the server itself is a good example of a program that should talk to the database directly.
+
+</details>
+
+## What Comes Next
+
+Our page works because it comes from the same server as the API. In [Who Is Allowed to Ask](/docs/course/part4/who-is-allowed-to-ask) we open a page from somewhere else, and the browser is going to say that it has blocked a request that was carried out anyway.
