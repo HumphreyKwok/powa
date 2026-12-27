@@ -1,9 +1,10 @@
 import type { SqlExerciseData } from "@/lib/sql/types"
 
 import { part1 } from "./part1"
+import { part2 } from "./part2"
 
 const exercises = new Map(
-  [...part1].map((exercise): [string, SqlExerciseData] => [
+  [...part1, ...part2].map((exercise): [string, SqlExerciseData] => [
     exercise.id,
     exercise,
   ])

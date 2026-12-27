@@ -1,0 +1,244 @@
+---
+title: All or Nothing
+description: A program that dies between two writes, two programs that overwrite each other, and what a transaction does about it
+keywords:
+  [
+    "transactions",
+    "acid",
+    "race condition",
+    "lost update",
+    "postgresql",
+    "nodejs",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+You went to the supermarket and paid 218.00. A week later your database says 180.00, and the other 38.00 are nowhere to be found.
+
+It started with a reasonable wish. The bill was 218.00, but 38.00 of it was coffee, so you want to split the expense: take 38.00 away from the groceries, and add a new expense of 38.00 for coffee. These are two statements, and a computer can die between any two statements. The laptop runs out of battery, the network is gone, or somebody closes the wrong terminal.
+
+You do not have to wait for an accident. This program does the first half and then stops, `process.exit` is our battery:
+
+```js:crash.js
+import { pool } from "./src/db.js"
+
+await pool.query(
+  "update expenses set amount_cents = amount_cents - 3800 where id = 7"
+)
+process.exit(1)
+```
+
+Run `node crash.js`, and then `node cli.js list`. The groceries cost 180.00 now, and there is no coffee. Each row in your table is still perfectly valid, no rule was broken, and the total is wrong. Put the money back with `node cli.js edit 7 218` before you continue.
+
+The rules from Part I look at one row at a time. What we need is a rule about two changes: either both of them happen, or none of them does.
+
+## The Option
+
+A _transaction_ is a group of statements that the database treats as one. You open it with `begin`, and close it with `commit` when everything went well. Until then, nothing you did is final. If you say `rollback`, or if the connection simply disappears, the database behaves as if nothing had ever happened.
+
+In the first article of Part I, a careless `update` turned your furniture into coffee, and I promised a way to try a change and take it back. Here it is. Delete all of your expenses, have a look at what you have done, and change your mind.
+
+<SqlExercise id="taking-it-back" />
+
+## The Why
+
+| What we get                                           | What we pay                                                   |
+| ----------------------------------------------------- | ------------------------------------------------------------- |
+| Several changes are saved together or not at all      | A connection is occupied until the transaction ends           |
+| Other programs never see a half-finished change       | Rows we have changed are locked, others have to wait for them |
+| Any error in the middle can be taken back             | We have to handle the error, and always close the transaction |
+| A crash is the same as a rollback, no cleaning needed | It only covers the database, a sent email stays sent          |
+
+A wrong total is worse than a slow one for us, so this is an easy decision. The price only becomes interesting when many people write to the same rows, and it is the reason why a transaction should be short. Never wait for a person, or for another server, while one is open.
+
+## Splitting an Expense
+
+In code, a transaction has the same shape every time: begin, do the work, commit, and roll back when something fails. It is boring and easy to get wrong, so we write it once in `src/db.js`:
+
+```js:src/db.js
+// Everything inside `work` is saved together, or not at all.
+export async function transaction(work) {
+  const client = await pool.connect()
+  try {
+    await client.query("begin")
+    const result = await work(client)
+    await client.query("commit")
+    return result
+  } catch (error) {
+    await client.query("rollback")
+    throw error
+  } finally {
+    client.release()
+  }
+}
+```
+
+There is one detail that is easy to miss. A transaction belongs to a connection, and a pool has several of them. If you send `begin` with `pool.query`, the next `pool.query` might use another connection that has never heard of your transaction. So we borrow one connection with `pool.connect`, use it for everything, and give it back with `release`. The function we pass in receives this `client`, and it has to use it for every query.
+
+Now the split itself, in `src/expenses.js`:
+
+```js:src/expenses.js
+// Moves a part of one expense into another category.
+export async function splitExpense(id, amountCents, category) {
+  return transaction(async (client) => {
+    const { rows } = await client.query(
+      `update expenses set amount_cents = amount_cents - $1
+       where id = $2
+       returning spent_on`,
+      [amountCents, id]
+    )
+    if (rows.length === 0) throw new Error(`There is no expense ${id}`)
+
+    const added = await client.query(
+      `insert into expenses (spent_on, amount_cents, note, category_id)
+       select $1, $2, $3, id from categories where name = $4
+       returning id`,
+      [rows[0].spent_on, amountCents, `split from ${id}`, category]
+    )
+    if (added.rows.length === 0) {
+      throw new Error(`There is no category "${category}"`)
+    }
+    return added.rows[0].id
+  })
+}
+```
+
+Import `transaction` next to `pool` at the top of the file, and add the command to `cli.js`:
+
+```js:cli.js
+  async split(id, amount, category) {
+    const added = await splitExpense(id, toCents(amount), category)
+    console.log(`Moved ${amount} to number ${added}`)
+  },
+```
+
+Try it with a category that does not exist, `node cli.js split 7 38 tea`. The first statement has already taken the 38.00 away when the second one finds out that there is no tea. Look at the list, the groceries still cost 218.00. Nobody had to write the code that puts the money back.
+
+## Break It on Purpose
+
+So a transaction protects us from accidents. It would be natural to believe that it also protects us from each other. Let's find out, with a wallet that two programs fill at the same time. Each of them adds 1.00, five hundred times, so there should be exactly 1,000.00 in it at the end.
+
+```js:race.js
+import { pool, transaction } from "./src/db.js"
+
+await pool.query("drop table if exists wallet")
+await pool.query("create table wallet (cents int not null)")
+await pool.query("insert into wallet values (0)")
+
+async function program() {
+  for (let i = 0; i < 500; i++) {
+    await transaction(async (client) => {
+      const { rows } = await client.query("select cents from wallet")
+      const cents = rows[0].cents + 100
+      await client.query("update wallet set cents = $1", [cents])
+    })
+  }
+}
+
+await Promise.all([program(), program()])
+
+const { rows } = await pool.query("select cents from wallet")
+console.log(rows[0].cents / 100)
+await pool.end()
+```
+
+`Promise.all` starts both of them and waits until the last one is done. We ran it several times, and the wallet ended up with something between 520 and 550. Almost half of the money is gone. Every single change was in a transaction, all of them were committed, and there was no error.
+
+![Both programs read 5.00, both add 1.00, and both write 6.00, so one of the two is lost](/images/course/part2/lost-update.svg "Two programs, two additions, one result")
+
+Follow it step by step. The first program reads 5.00, and before it writes anything the second one reads 5.00 as well. Both of them calculate 6.00, both of them write 6.00, and one addition has disappeared. This is called a _lost update_. A transaction makes your changes one piece, it does not stop the world while you are thinking.
+
+The dangerous pattern is to read a value, calculate in your program, and write the result back. The best solution is usually not to read at all, and to let the database do the calculation:
+
+```js
+await client.query("update wallet set cents = cents + 100")
+```
+
+A single statement locks the row for as long as it needs it, so nobody can get in between. Replace the three lines and run the program again, it says 1000. Have another look at `splitExpense`, it says `amount_cents = amount_cents - $1` for the same reason.
+
+If the calculation is too complicated for SQL, you can write `select cents from wallet for update`. It means "I am going to change this row", and everyone else who says the same has to wait until you commit. It is correct too, and slower, because the two programs now take turns.
+
+## Checkpoint
+
+Run these commands and compare the totals. The first and the last one should print the same number, and none of the commands in between should change it.
+
+```bash
+node cli.js total
+node cli.js split 7 38 coffee
+node cli.js split 7 10 tea
+node cli.js split 7 500 coffee
+node cli.js total
+```
+
+The third one fails because of the category. The fourth one fails for another reason, which rule stopped it? The groceries would have had a negative amount, so the `check` from Part I refused it, and the transaction took everything back. Two protections from two different articles, and they work together without knowing each other.
+
+## The Alternatives
+
+You could _do it in one statement_. PostgreSQL allows you to put an `update` and an `insert` into a single query, and a single statement is always all or nothing. It is even safer since there is nothing in between. In return, the query is harder to read, and you cannot decide anything in JavaScript halfway through.
+
+You could _repair it afterwards_. Every step gets an opposite step, and when something fails in the middle you run the opposites. It is a lot of work, and the only choice when the steps are on different systems, for instance, a flight and a hotel. No database can roll back a hotel.
+
+You could _keep everything in one document_. In a document database, a supermarket trip could be one record with a list of parts inside, and writing one record is all or nothing by nature. If your changes always stay within one record, you hardly need transactions at all.
+
+You could _accept the loss_. If a counter of page views misses a few, nobody is harmed, and it is faster without any lock. It depends on what the number is for.
+
+## Exercises
+
+1. **Extend.** Write the opposite of `split`. A command `merge <id> <other>` adds the amount of the second expense to the first one, and deletes the second one.
+
+<details>
+<summary>Answer</summary>
+
+```js
+export async function mergeExpenses(id, otherId) {
+  return transaction(async (client) => {
+    const { rows } = await client.query(
+      "delete from expenses where id = $1 returning amount_cents",
+      [otherId]
+    )
+    if (rows.length === 0) throw new Error(`There is no expense ${otherId}`)
+
+    const { rowCount } = await client.query(
+      "update expenses set amount_cents = amount_cents + $1 where id = $2",
+      [rows[0].amount_cents, id]
+    )
+    if (rowCount === 0) throw new Error(`There is no expense ${id}`)
+  })
+}
+```
+
+What happens with `merge 7 7`? The expense is deleted first, then the update does not find it, and the rollback brings it back. It is worth trying, because a wrong order of the two statements would have doubled your groceries.
+
+</details>
+
+2. **Diagnose.** You try something in `psql`, you type `begin;` and an `update`, and then you go for lunch. When you come back, `node cli.js edit 7 200` hangs without any error. Why, and how would you find out on a server where somebody else did it?
+
+<details>
+<summary>Answer</summary>
+
+Your transaction is still open, and it holds a lock on the row. The tool is waiting for you to say `commit` or `rollback`. PostgreSQL can tell you who is keeping everybody waiting:
+
+```sql
+select pid, state, now() - state_change as since, query
+from pg_stat_activity
+where state = 'idle in transaction';
+```
+
+This is why a transaction should never wait for a human, and lunch is a good example of a human.
+
+</details>
+
+3. **Defend.** A colleague puts every query of the application into one big transaction "to be safe". Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Ask which changes really belong together. Then talk about the price, a transaction occupies a connection and keeps rows locked, so a long one makes everybody else wait. Mention that it would not even prevent the lost update, because that problem comes from reading first and writing later. A small transaction around the two statements that belong together is safer than a big one around everything.
+
+</details>
+
+## What Comes Next
+
+We can change the data safely now. The shape of the data is another story. In [Changing Your Mind](/docs/course/part2/changing-your-mind) we add a column to a table that is already full, and find out why editing `schema.sql` does nothing.

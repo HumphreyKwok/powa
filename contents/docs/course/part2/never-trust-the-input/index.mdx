@@ -1,0 +1,218 @@
+---
+title: Never Trust the Input
+description: A note of 27 characters deletes the whole table, and one small change to the code makes it harmless
+keywords:
+  [
+    "sql injection",
+    "parameterised queries",
+    "input validation",
+    "least privilege",
+    "security",
+    "postgresql",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+There is a note of 27 characters that deletes your table. You do not need a password to use it, or any access to the server, only a field where you are allowed to type.
+
+It begins with something innocent. At the end of the last article you tried to record a coffee at O'Brien and got an error. Here is what your program sent to the database, you can run it in the page, so your own data is safe.
+
+<SqlExercise id="one-quote-mark" />
+
+In the first task the quote mark in O'Brien ended the text too early. PostgreSQL read the note as `O`, and then found `Brien` standing around without any meaning. This is a bug, and an annoying one for everybody in Ireland.
+
+In the second task somebody used the same bug on purpose. Your program from the last article would do exactly the same. It prints `Cannot read properties of undefined`, which sounds like a mistake in your JavaScript, and by the time you read it the table is gone. The quote mark ends the text, the bracket ends the list of values, and the semicolon ends the statement. Everything after that is a new command, and it runs with your permissions. The two dashes at the end start a comment, so the leftovers do not cause an error. The database did not do anything wrong. It received two valid statements and it ran both of them.
+
+![The program glues the note into the SQL text, so the database cannot tell which part was written by you and which part by a stranger](/images/course/part2/text-becomes-code.svg "Where the note stops being a note")
+
+This is called _SQL injection_. It is older than most of the people who read this course, it is completely understood, and it still turns up in real systems, because the wrong way to write a query is also the most natural one.
+
+## The Option
+
+The mistake was made before the text arrived at the database. We glued our SQL and a stranger's note into one piece of text, and nobody could take them apart again. So we stop gluing. The SQL and the values travel separately, and in the place where a value belongs, we only write `$1`:
+
+```js
+await pool.query("insert into expenses (note) values ($1)", [note])
+```
+
+This is called a _parameterised query_. PostgreSQL reads the SQL first and decides what it means, while the note is still in its own envelope. By the time the note is opened, the decision has been made, and whatever is inside can only be a note.
+
+## The Why
+
+| What we get                                 | What we pay                                                |
+| ------------------------------------------- | ---------------------------------------------------------- |
+| A value can never become a command          | We have to count, `$1` is the first value, `$2` the second |
+| O'Brien can have his coffee                 | A query is a bit harder to read                            |
+| No list of dangerous characters to maintain | Names of tables and columns need another solution          |
+
+There are not many deals in this course where one side is so much heavier than the other. There is no performance to give up and nothing to install. It only works if you do it every time, though, a single query that you forgot is enough.
+
+## Fixing Our Code
+
+Replace the functions in `src/expenses.js`. The values are gone from the SQL, and they are in a list after it. The `insert` also finds the category on its own now, so you can delete `findCategory`.
+
+```js:src/expenses.js
+export async function addExpense({ spent_on, amount_cents, category, note }) {
+  const { rows } = await pool.query(
+    `insert into expenses (spent_on, amount_cents, note, category_id)
+     select $1, $2, $3, id from categories where name = $4
+     returning id`,
+    [spent_on, amount_cents, note ?? null, category]
+  )
+  if (rows.length === 0) throw new Error(`There is no category "${category}"`)
+  return rows[0].id
+}
+
+export async function changeAmount(id, amountCents) {
+  const { rowCount } = await pool.query(
+    "update expenses set amount_cents = $1 where id = $2",
+    [amountCents, id]
+  )
+  if (rowCount === 0) throw new Error(`There is no expense ${id}`)
+}
+
+export async function removeExpense(id) {
+  const { rowCount } = await pool.query("delete from expenses where id = $1", [
+    id,
+  ])
+  if (rowCount === 0) throw new Error(`There is no expense ${id}`)
+}
+```
+
+The delete was the worst of the three, by the way. It did not even need a quote mark. `node cli.js delete "1 or true"` would have removed every expense you have.
+
+Now attack your own program. If you are nervous about it, make a copy with `pg_dump` first, you know how that works since Part I.
+
+```bash
+node cli.js add 38 coffee 2027-04-02 "O'Brien"
+node cli.js add 38 coffee 2027-04-02 "'); drop table expenses; --"
+node cli.js delete "1 or true"
+node cli.js list
+```
+
+The attack is in your list now, as a note, with all of its 27 characters. It is a very strange thing to write about a coffee, and nothing more. The third command is refused, because `1 or true` is not a number.
+
+## Break It on Purpose
+
+It would be nice to filter and sort the list. The filter is easy, a category is a value. So let's do the same with the column to sort by:
+
+```js
+await pool.query("select * from expenses order by $1", [column])
+```
+
+Try it with `amount_cents`. There is no error, and the list is not sorted. The parameter is a value, so we have asked PostgreSQL to sort the rows by the word "amount_cents", which is the same word for every row. It is safe, and it is useless.
+
+A parameter can only stand for a value, never for a name or a piece of SQL. When the user is allowed to choose a column, the answer is not to go back to gluing. We make a list of what is allowed, and we only ever use our own words:
+
+```js:src/expenses.js
+const SORT_COLUMNS = new Map([
+  ["date", "e.spent_on"],
+  ["amount", "e.amount_cents"],
+])
+
+export async function listExpenses({ category, sort = "date" } = {}) {
+  const column = SORT_COLUMNS.get(sort)
+  if (!column) throw new Error(`Cannot sort by "${sort}"`)
+
+  const { rows } = await pool.query(
+    `select e.id, e.spent_on, c.name as category, e.amount_cents, e.note
+     from expenses e
+     join categories c on c.id = e.category_id
+     where $1::text is null or c.name = $1
+     order by ${column}, e.id`,
+    [category ?? null]
+  )
+  return rows
+}
+```
+
+There is a `${column}` in this query again, and this one is fine. Whatever the user types, the text that goes into the SQL comes from our own list. The `where` has a small trick in it, if there is no category the first half is true and every row is kept.
+
+Change the `list` command so it passes both on: `async list(category, sort)`, and then `listExpenses({ category, sort })`.
+
+## Three Different Questions
+
+It is easy to mix up three things that all sound like "checking the input". They answer different questions, and you need all of them.
+
+| Question                                | Who answers it                              | Example                         |
+| --------------------------------------- | ------------------------------------------- | ------------------------------- |
+| Could this text turn into a command?    | The parameters                              | `'); drop table expenses; --`   |
+| Does it make sense?                     | Our code first, then the rules in the table | An amount of "about forty"      |
+| Is this person allowed to do it at all? | Permissions, and a login from Part V        | Deleting somebody else's coffee |
+
+Parameters do not know that nobody spends a negative amount on lunch, and `toCents` does not stop an attack on the note. An input can be perfectly safe and still be nonsense.
+
+## Checkpoint
+
+```bash
+node cli.js list coffee amount
+node cli.js list "coffee' or '1'='1"
+node cli.js list coffee "note; drop table expenses"
+```
+
+The first command shows your coffees from the cheapest to the most expensive one. The second one shows nothing, because there is no category with that name, although the old version of the code would have shown everything. The third one says that it cannot sort by that. After the three commands `node cli.js total` should still work.
+
+## The Alternatives
+
+You could _escape the dangerous characters_, for example, by writing every quote mark twice. It was the usual way before parameters were common, and it can be done correctly. You have to do it correctly every single time, for every kind of value, and a number like `1 or true` has no quote mark that would warn you.
+
+You could _refuse suspicious input_, such as anything that contains `drop` or a semicolon. This is the worst of both worlds. An attacker finds a way around it in an afternoon, while a customer who writes "drop off the laundry; pay cash" gets an error.
+
+You could _use an ORM or a query builder_, which sends parameters for you. This is a good solution, and one of the best arguments for using one. Nearly all of them have a door for raw SQL, though, and behind that door you are on your own again.
+
+You could also _give the program fewer permissions_. A database user that may read and write rows, but not drop tables, would have survived the attack from the beginning. It does not replace parameters, since the attacker could still read or delete every row. It is a second wall behind the first one, and you will build it in the first exercise.
+
+## Exercises
+
+1. **Extend.** Create a user called `tracker` that may only work with rows, and run your tool as this user. Then connect as `tracker` and try to drop the table.
+
+<details>
+<summary>Answer</summary>
+
+```sql
+create role tracker login password 'tracker_local_only';
+grant select, insert, update, delete on all tables in schema public to tracker;
+```
+
+```bash
+DATABASE_URL=postgres://tracker:tracker_local_only@127.0.0.1:5432/powa node cli.js list
+docker compose exec db psql -U tracker -d powa -c "drop table expenses"
+```
+
+The tool works as before, and the last command says `must be owner of table expenses`. This is known as the principle of _least privilege_: give each program what it needs for its job, and nothing else.
+
+</details>
+
+2. **Diagnose.** A colleague has heard about injection and is proud of this line. Is it safe?
+
+```js
+await pool.query(`select * from expenses where note like '%${text}%'`, [])
+```
+
+<details>
+<summary>Answer</summary>
+
+It is not. There is an empty list of parameters, but the text is still glued into the SQL, and that is all that matters. The percent signs make people think that a parameter would not work here, but they can be a part of the value:
+
+```js
+await pool.query("select * from expenses where note like $1", [`%${text}%`])
+```
+
+When you read somebody else's code, look for `${` between the quote marks of a query. It is the fastest security review you will ever do.
+
+</details>
+
+3. **Defend.** Someone says that your tool has only one user, and this user is you, so all of this is unnecessary. Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Start with O'Brien, because this is a bug even when nobody is attacking you. Then mention that the same functions will be behind a web server in the next part, where the user is anyone. The best argument is the price, the safe version is not longer than the unsafe one, so there is nothing to save.
+
+</details>
+
+## What Comes Next
+
+Each of our functions sends a single statement, and it either works or it does not. In [All or Nothing](/docs/course/part2/all-or-nothing) we need two statements that belong together, and the program is going to die exactly between them.

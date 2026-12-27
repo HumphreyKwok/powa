@@ -1,15 +1,228 @@
 ---
 title: Communicating with Datasource
-description: This article shows course contents of The POWA Project
+description: A program that prints the right answer and never ends, and what a database connection really costs
 keywords:
   [
-    "javascript",
+    "node-postgres",
+    "database driver",
+    "connection pool",
+    "postgresql",
+    "nodejs",
     "the powa project",
-    "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## The Problem
+
+The program below asks your database how much you have spent on coffee. It prints the right answer, and then it never ends. You will have to kill it.
+
+Let's run it before we talk about it. Make sure that the database from Part I is running, then open a terminal in your `expense-tracker` folder and prepare it for JavaScript:
+
+```bash
+npm init -y
+npm pkg set type=module
+npm install pg
+```
+
+Create a file called `total.js`:
+
+```js:total.js
+import pg from "pg"
+
+const client = new pg.Client({
+  connectionString: "postgres://powa:powa_local_only@127.0.0.1:5432/powa",
+})
+
+await client.connect()
+
+const result = await client.query(`
+  select sum(e.amount_cents) as total
+  from expenses e
+  join categories c on c.id = e.category_id
+  where c.name = 'coffee'`)
+
+console.log(result.rows)
+```
+
+Run it with `node total.js`. You should see `[ { total: '15400' } ]`, which is the 154.00 we know from Part I, and then nothing. The program has no more lines to run, and your terminal does not come back. Press Ctrl and C to get out of it.
+
+Two words in there might be new to you. `import` brings in code that somebody else wrote, and `await` means "wait here until the answer has arrived". JavaScript does not wait on its own, asking a question to a database takes time, and without `await` you would print the result before there is one. If you would like to know more about either of them, there is a page about [ES6 Syntax](/docs/programming/javascript/es6).
+
+To understand why it never ends, we have to know who is talking to whom.
+
+## Who Is on the Other Side
+
+In Part I you typed SQL into `psql`, and it felt like talking to the database. It was not the database. `psql` is a small program that sends your text to another program, waits for an answer and prints it. The database is the other one, it was started by Docker and it listens on port 5432 all the time, even when nobody is talking to it.
+
+If `psql` can talk to it, anyone can try. A browser speaks a language called HTTP, and `curl` is a browser without a window, so let's see what PostgreSQL thinks about it:
+
+```bash
+curl http://127.0.0.1:5432
+docker compose logs db --tail 1
+```
+
+`curl` complains that it got an empty reply. PostgreSQL has written down what happened from its side:
+
+```text
+LOG:  invalid length of startup packet
+```
+
+There was a connection, both sides were there, and they did not understand each other. PostgreSQL has its own language, called a _protocol_, which says who speaks first, how a password is checked and how a row looks when it travels. You could learn it, it is well documented, but it would take you a few weeks before you see your first coffee.
+
+## The Option
+
+A _driver_ is a library that speaks this language for you. You give it a piece of SQL, and it gives you back rows as ordinary JavaScript objects. For Node and PostgreSQL we pick `pg`, also known as _node-postgres_. It is old, it is widely used, and it does very little, which is exactly what we want at this point.
+
+## The Why
+
+| What we get                                      | What we pay                                               |
+| ------------------------------------------------ | --------------------------------------------------------- |
+| Rows come back as objects, no text to take apart | One more dependency to keep up to date                    |
+| The SQL from Part I works without any change     | We have to write that SQL ourselves                       |
+| We can see everything that is sent               | Nobody checks our SQL before the database does            |
+| Connections can be shared and used again         | We have to open and close them, or the program never ends |
+
+The last row is the answer to our first question. A connection stays open until one of the two sides closes it. Node only ends a program when nothing else could happen, and as long as the line is open, PostgreSQL might still say something. Add this at the end of `total.js` and run it again:
+
+```js:total.js
+await client.end()
+```
+
+It is polite to hang up when you are done.
+
+## What a Connection Costs
+
+It would be tempting to open a connection, ask one question and hang up, every time. The code would be simple and nothing would stay open. Let's measure it before we get used to it.
+
+```js:connections.js
+import pg from "pg"
+
+const connectionString = "postgres://powa:powa_local_only@127.0.0.1:5432/powa"
+
+async function measure(label, work) {
+  const start = performance.now()
+  await work()
+  console.log(label, Math.round(performance.now() - start), "ms")
+}
+
+await measure("100 connections:", async () => {
+  for (let i = 0; i < 100; i++) {
+    const client = new pg.Client({ connectionString })
+    await client.connect()
+    await client.query("select 1")
+    await client.end()
+  }
+})
+
+await measure("1 connection:   ", async () => {
+  const client = new pg.Client({ connectionString })
+  await client.connect()
+  for (let i = 0; i < 100; i++) await client.query("select 1")
+  await client.end()
+})
+```
+
+In our measurements the first one took around 500 ms, and the second one around 30 ms. The questions are the same, `select 1` does not even look at a table. The difference is the greeting. The two programs have to find each other, the password has to be checked in a way that never sends the password itself, and PostgreSQL starts a whole new process on its side to look after you. All of this happens between two programs on the same computer. When there is a network in between, each greeting takes several round trips and the gap becomes much wider.
+
+![Opening a connection means finding the server, proving the password and starting a process, and only the last step is your question](/images/course/part2/one-connection.svg "Most of the time goes into saying hello")
+
+There is also a limit. PostgreSQL accepts 100 connections by default, because each of them is a process that takes memory. A program that opens one for every visitor would be the reason why the visitor number 101 sees an error.
+
+The usual answer is a _pool_. It opens a few connections, keeps them, and lends you one whenever you have a question. When you are done, it goes back to the pool instead of being closed. Our command-line tool would be fine with a single connection, but in Part III there will be many people asking at once, so we use a pool from the beginning. Create a folder called `src` and put this file in it:
+
+```js:src/db.js
+import pg from "pg"
+
+export const pool = new pg.Pool({
+  connectionString:
+    process.env.DATABASE_URL ??
+    "postgres://powa:powa_local_only@127.0.0.1:5432/powa",
+})
+```
+
+This is the only file that knows where the database is. `process.env.DATABASE_URL` is a setting that comes from outside of the program, if nobody has set it, we use the database on your own computer. On the day we move to a server, the address changes and the code does not.
+
+## Break It on Purpose
+
+Sooner or later a connection will fail, and the message tells you exactly how far you got. Change the address in `total.js` three times, one mistake at a time, and read the error.
+
+| What you change                           | The error                                        | How far you got                         |
+| ----------------------------------------- | ------------------------------------------------ | --------------------------------------- |
+| The port, 5432 to 5999                    | `ECONNREFUSED`                                   | Nobody is listening there               |
+| The password                              | `password authentication failed for user "powa"` | Somebody answered, and did not like you |
+| The name at the end, `powa` to `expenses` | `database "expenses" does not exist`             | You are in, but the room is not there   |
+
+The first one does not come from PostgreSQL at all, it comes from the operating system. This is the most useful question to ask when something fails between two programs: did the other side ever hear me? If it did, read its log. If it did not, there is no point in reading its log, check the address, and check if it is running.
+
+## Checkpoint
+
+Rewrite `total.js` so that it uses the pool:
+
+```js:total.js
+import { pool } from "./src/db.js"
+
+const { rows } = await pool.query("select count(*) from expenses")
+console.log(rows)
+
+await pool.end()
+```
+
+It should print the number of your expenses and return to the terminal at once. If it waits for about ten seconds before it ends, you forgot the last line, that is how long the pool keeps an idle connection.
+
+## The Alternatives
+
+You could _run `psql` from your program_ and read what it prints. It works for a backup script, and many people do exactly that. For anything else you would have to take the text apart again, and hope that nobody puts a line break in a note.
+
+You could use an [ORM](/docs/tooling/prisma), such as _Prisma_ or _Drizzle_. You describe your tables once, and then you write JavaScript instead of SQL. It catches spelling mistakes before you run the program, and it saves a lot of typing in a large application. In return, there is another language between you and the database, and when a query is slow you have to find out which SQL it has written for you. An ORM uses a driver like ours underneath, so nothing you learn here is lost.
+
+You could put an _HTTP API in front of the database_, some hosted databases offer one. Then a browser could talk to it directly, which is convenient and quite dangerous, since every rule about who can see what has to live inside the database.
+
+Within our approach there are other drivers. _Postgres.js_ is newer and nicer to write, and every other language has its own. The protocol is the same for all of them.
+
+## Exercises
+
+1. **Extend.** Write `categories.js`, a program that prints the total of each category, one per line, largest first. Use the pool, and `for (const row of rows)` to go through the result.
+
+<details>
+<summary>Answer</summary>
+
+```js
+import { pool } from "./src/db.js"
+
+const { rows } = await pool.query(`
+  select c.name, sum(e.amount_cents) as total
+  from expenses e
+  join categories c on c.id = e.category_id
+  group by c.name
+  order by sum(e.amount_cents) desc`)
+
+for (const row of rows) console.log(row.name, row.total)
+
+await pool.end()
+```
+
+The query is the one from Part I, copied without a change. The new part is only how to ask it.
+
+</details>
+
+2. **Diagnose.** A program works for a while, and then every query fails with `sorry, too many clients already`. The author is proud of a function called `getExpenses`, which starts with `const pool = new pg.Pool()`. What is going on?
+
+<details>
+<summary>Answer</summary>
+
+The pool is created inside the function, so there is a new pool for every call, and each of them keeps its own connections open for a while. After enough calls all 100 connections of PostgreSQL are taken. A pool only helps when everybody shares the same one, so create it once, outside of the function, as we did in `src/db.js`.
+
+</details>
+
+3. **Defend.** A colleague says that nobody writes SQL by hand any more and you should have started with an ORM. Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Agree with the part that is true, an ORM saves work when there are many tables and many simple queries. Then say what you wanted from the driver, that you can see each query and know what it costs. Name the point where you would change your mind, for instance, when the same five queries have been written for the tenth time.
+
+</details>
+
+## What Comes Next
+
+Our program can read now, and it prints `'15400'`. Have a look at the quote marks around it. They are the reason why buying one more coffee is going to make you a millionaire in [Reading and Writing from Code](/docs/course/part2/reading-and-writing-from-code).
