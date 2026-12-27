@@ -1,15 +1,38 @@
 ---
 title: Part VI - Testing
-description: This article shows course contents of The POWA Project
+description: How to find out whether your application works before your users do
 keywords:
   [
-    "javascript",
+    "testing",
+    "integration tests",
+    "node test runner",
+    "software quality",
     "the powa project",
     "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+You have built an application, and you believe that it works. In this part we find out what this belief is worth.
+
+You might have expected testing much earlier, or you might have hoped that we would forget about it. It comes now because there is finally something worth testing. A test for a function that adds two numbers teaches you how to write a test, and it does not teach you why anybody would do it.
+
+There will not be many tests, and we will not chase a percentage. We will ask what we are afraid of, and then find out whether our tests would notice.
+
+## What You Will Have
+
+17 tests that start the real server with a real database, and take less than four seconds. They have seen every accident from this course, and at the end they allow you to throw out the web framework on a Friday afternoon.
+
+![The tests take the place of the page, send the same requests, and do not know what is behind the door](/images/course/part6/journey-of-one-expense-6.svg "The journey of one expense, part six")
+
+## Four Articles
+
+| Article                                                           | What does not add up                                    |
+| ----------------------------------------------------------------- | ------------------------------------------------------- |
+| [What Is Worth Testing](/docs/course/part6/what-is-worth-testing) | 100% covered, every test green, and it has never worked |
+| [Testing your Endpoints](/docs/course/part6/testing)              | You delete the feature, and its test still passes       |
+| [A Database for Tests](/docs/course/part6/a-database-for-tests)   | The test is green, you run it again, and it is red      |
+| [Swapping a Tool](/docs/course/part6/swapping-a-tool)             | The web framework is gone, and no user has noticed      |
+
+## Before You Start
+
+You need the application from Part V, or the [finished copy](https://github.com/humphreykwok/powa/tree/main/examples/expense-tracker/part-5), and the database running on your computer. There is nothing to install, Node brings its own test runner.

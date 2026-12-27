@@ -1,0 +1,215 @@
+---
+title: What Is Worth Testing
+description: Every test is green, the coverage is 100%, and the application has never worked
+keywords:
+  [
+    "testing",
+    "unit tests",
+    "mocks",
+    "code coverage",
+    "node test runner",
+    "software quality",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+All tests are green, 100% of the code is covered, and the feature has never worked for a single second.
+
+You can have such a feature in two minutes. Somebody wants to remember the names of shops, so they write a function and a test for it. Create a folder called `x`, and put both of them in it:
+
+```ts:x/shops.ts
+import { pool } from "../src/db.ts"
+
+export async function addShop(name: string): Promise<number> {
+  const { rows } = await pool.query<{ id: number }>(
+    "insert into shop (nmae) values ($1) returning id",
+    [name]
+  )
+  return rows[0].id
+}
+```
+
+```ts:x/shops.test.ts
+import assert from "node:assert/strict"
+import { mock, test } from "node:test"
+
+import { pool } from "../src/db.ts"
+import { addShop } from "./shops.ts"
+
+test("a shop is saved", async () => {
+  mock.method(pool, "query", async () => ({ rows: [{ id: 1 }] }))
+  const id = await addShop("Starbucks")
+  assert.equal(id, 1)
+})
+```
+
+Node has a test runner on board, so there is nothing to install:
+
+```bash
+node --test --experimental-test-coverage x/shops.test.ts
+```
+
+One test, one pass, and 100% of the lines, the branches and the functions in `shops.ts`. Now read the SQL again. There is no table called `shop` in our database, and `nmae` is not how you spell name.
+
+The test did not make a mistake. It replaced the database with a _mock_, a stand-in that answers `1` to every question, and then it checked that the answer was 1. It has tested that we can repeat what we have told ourselves.
+
+## The Option
+
+Before we ask how to test, we should ask what we are afraid of. A test is a kind of insurance, you pay for it every day, and you buy it for the accidents that would really hurt. Nobody insures an umbrella.
+
+Look at the constraints of our expense tracker. A wrong number is worse than a slow one, nothing that has been saved may get lost, and only the owner may see the data. So these are our fears:
+
+| What we are afraid of                    | How likely      | How bad      | Worth a test?                   |
+| ---------------------------------------- | --------------- | ------------ | ------------------------------- |
+| An amount changes on the way             | It has happened | Very bad     | Yes, with many examples         |
+| Somebody sees the expenses of others     | Easy to forget  | Very bad     | Yes, for every route            |
+| An expense is saved twice, or not at all | It has happened | Bad          | Yes                             |
+| Nonsense gets into the database          | Every day       | Bad          | Yes                             |
+| The button has the wrong green           | Now and then    | Nobody cares | No, look at it                  |
+| Express cannot parse JSON any more       | Hardly ever     | Very bad     | No, somebody else is testing it |
+
+Most of these accidents need several parts to go wrong together. The route forgets to pass the user, or the SQL has the wrong condition. So we test the application through the front door. We start the real server with a real database, send real requests, and look at the answers, exactly as the page does.
+
+A few things are pure calculation, like turning `19.99` into 1999. For them we call the function directly, because it is quick to try hundreds of values.
+
+## The Why
+
+| What we get                                          | What we pay                                   |
+| ---------------------------------------------------- | --------------------------------------------- |
+| When it is green, the parts really work together     | It is slower than a test with a stand-in      |
+| We can rewrite everything behind the door            | A failure says what is wrong, and not where   |
+| Few tests cover a lot of code                        | We need a database and a server for the tests |
+| The tests read like a description of the application | Some accidents are hard to cause from outside |
+
+The first price is smaller than its reputation. All of our tests together, with a real server and a real PostgreSQL, take less than four seconds.
+
+The second row is the most valuable one, and we will cash it in at the end of this part.
+
+## Testing a Calculation
+
+Let's begin with the easy kind. Create a folder called `tests`:
+
+```ts:tests/money.test.ts
+import assert from "node:assert/strict"
+import { test } from "node:test"
+
+import { formatCents, toCents } from "../src/money.ts"
+
+test("an amount becomes cents without losing one", () => {
+  assert.equal(toCents("38"), 3800)
+  assert.equal(toCents("38.5"), 3850)
+  assert.equal(toCents("1.10"), 110)
+  assert.equal(toCents("19.99"), 1999)
+  assert.equal(toCents("0.07"), 7)
+})
+
+test("everything that is not an amount is refused", () => {
+  for (const text of ["", "about forty", "-5", "38.505", "1,000", "1e3"]) {
+    assert.throws(() => toCents(text), /is not an amount/, text)
+  }
+})
+
+test("every amount survives the way there and back", () => {
+  for (let cents = 0; cents <= 10_000; cents++) {
+    assert.equal(toCents(formatCents(cents)), cents)
+  }
+})
+```
+
+`assert` complains when something is not as we claim, and a test without a complaint is a pass. Run it with `node --test tests/money.test.ts`.
+
+The values in the first test are not random. `1.10` and `19.99` are the ones that went wrong in Part II. The second one is a list of what people really type. If you only have time for one, write the third one. It does not check an example, it checks a rule, for ten thousand amounts and in a few milliseconds. You do not have to guess which amount is the difficult one.
+
+## Break It on Purpose
+
+A test that has never failed has not proved anything yet. Go to `src/money.ts` and replace the return with the version that most people would write:
+
+```ts
+return Math.trunc(Number(text) * 100)
+```
+
+Run the tests. Two of them are red, and the message tells you exactly what has happened:
+
+```text
+Expected values to be strictly equal:
+
+1998 !== 1999
+```
+
+This is the cent that we would have lost. Put the code back, and everything is green again. Now you know that these tests are awake.
+
+It is a good habit for every test you write. Break the code, see the red, repair the code. If it stays green while the code is broken, throw the test away, it is worse than none, because it lets you sleep.
+
+![Without the red in the middle, you do not know whether the test can see anything](/images/course/part6/green-red-green.svg "Green, red, green")
+
+## What Coverage Means
+
+The report with the 100% was not lying. It says that each line was executed while the tests were running. It does not say that anybody has looked at the result.
+
+So read it in the other direction. A line with 100% may be right or wrong, you do not know. A line with 0% has certainly never been tried by anybody. It is a good tool to find a forgotten corner, and a bad one to set as a target. As soon as somebody asks for 80%, there will be 80%, and many of the tests will look like the one with the shop.
+
+## Checkpoint
+
+1. Three tests in `money.test.ts` are green.
+2. You have seen two of them in red, and you know why the second one did not mind.
+3. You have deleted the folder `x`.
+4. You have written down three fears about an application you work on, or one that you use, and whether anybody would notice if they came true.
+
+## The Alternatives
+
+You could _test every function on its own_ and replace everything around it with a stand-in. It is very fast, and it points at the exact function that is broken. In return, the tests know how your code is built, so they break whenever you tidy up, and they cannot see a misunderstanding between two parts. It is a good way for complicated calculations.
+
+You could _test in a real browser_, with a tool such as _Playwright_. It is the closest thing to a user, it would have found the total that was wrong in Part V, and it is slow and easily confused. A handful of these for the most important journeys is a good investment. We leave them out of this course, and they are the first thing to add afterwards.
+
+You could _test by hand_. For something that is used once, it is the right thing to do. If you do it before each release, count how often you have clicked through the same ten steps, and what you would earn with that time.
+
+You could _watch it in production_ and repair quickly. For the button with the wrong green this is fine. For the expenses of other people it is not.
+
+Other tools for running tests are _Vitest_ and _Jest_. They are more comfortable, with a nicer output and more helpers. The ideas in this part are the same in all of them.
+
+## Exercises
+
+1. **Extend.** `readPage` in `src/input.ts` is a calculation as well. Write a test for it, and decide which values are interesting.
+
+<details>
+<summary>Answer</summary>
+
+```ts
+import { readPage } from "../src/input.ts"
+
+test("a page has between 1 and 100 rows", () => {
+  assert.deepEqual(readPage({}), { limit: 50, offset: 0 })
+  assert.deepEqual(readPage({ limit: "100" }), { limit: 100, offset: 0 })
+  for (const limit of ["0", "101", "-1", "2.5", "many"]) {
+    assert.throws(() => readPage({ limit }), /between 1 and 100/, limit)
+  }
+})
+```
+
+The interesting values are at the edges, 0, 1, 100 and 101. Hardly anybody writes a wrong 50, and many people write `<` where they mean `<=`.
+
+</details>
+
+2. **Diagnose.** A team has 900 tests that are always green. After each release their customers find something. When a developer renames a function, forty tests turn red although nothing is broken. What kind of tests do they have?
+
+<details>
+<summary>Answer</summary>
+
+Tests that describe how the code is built and not what it does. They complain when somebody tidies up and stay silent when the parts do not fit together, which is the wrong way around. Probably there is a stand-in behind most of them. They should begin with one test through the front door for the last thing that a customer has found.
+
+</details>
+
+3. **Defend.** Your manager wants a coverage of 90% by the end of the month. Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+The manager is afraid of something, so ask what it is, and agree that this deserves attention. Show the shop, 100% covered and completely broken. Offer another promise, such as "each of these five accidents has a test that we have seen in red". The number is still useful for finding what nobody has ever tried.
+
+</details>
+
+## What Comes Next
+
+We know what we are afraid of, and we can test a calculation. In [Testing your Endpoints](/docs/course/part6/testing) we go through the front door, and find a test that is still green after we have deleted the feature.
