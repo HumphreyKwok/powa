@@ -1,15 +1,119 @@
 ---
 title: Kubernetes
-description: This article shows course contents of The POWA Project
+description: What happens when one server is not enough, and why ours is
 keywords:
   [
-    "javascript",
+    "kubernetes",
+    "container orchestration",
+    "high availability",
+    "deployment",
+    "scaling",
     "the powa project",
     "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## The Problem
+
+Your server dies on a Sunday. Everything was done properly, there is an image, a pipeline and a tested backup, and still nobody can use your application until you have opened your laptop.
+
+With one server there is no way around it. With three servers, somebody has to decide what runs where. Which of them has space for another copy? What if one of them disappears, who starts the lost containers somewhere else, and who tells the others about the new address? You could do it by hand for a while, and you would become a very tired person.
+
+## The Option
+
+We could describe what should be running, "three copies of this image", give a number of servers to a program, and let it take care of the rest. This approach is called _container orchestration_, and _Kubernetes_ is the option that has won.
+
+It is the idea of `compose.yaml`, for more than one computer, and with somebody who never stops looking.
+
+## The Why
+
+| What we get                                          | What we pay                                                   |
+| ---------------------------------------------------- | ------------------------------------------------------------- |
+| A dead server is replaced by the others, without you | At least three servers before it makes any sense              |
+| New versions replace the old ones without a gap      | Dozens of new words, and a lot of YAML                        |
+| The same description works at every cloud provider   | Somebody has to look after Kubernetes itself                  |
+| More copies when many people come                    | It uses memory and time before your application does anything |
+
+Look at our [constraints](/docs/introduction/tradeoffs). An hour without the expense tracker is annoying and not a disaster, there is one small server, and one person. We would pay everything on the right side, and need nothing on the left. So the course uses Docker Compose, and it is not a compromise, it is the better tool for the job.
+
+## A Loop That Never Ends
+
+If you remember a single thing about Kubernetes, let it be this one. You do not give it commands. You write down a _desired state_, and it compares this with the world, again and again, and corrects the difference.
+
+```yaml:tracker.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tracker
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: tracker
+  template:
+    metadata:
+      labels:
+        app: tracker
+    spec:
+      containers:
+        - name: app
+          image: traefik/whoami:v1.11
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 80
+```
+
+`replicas: 3` is not an instruction to start three containers. It is a wish, and Kubernetes makes sure that it stays true. We have deleted one of the three, to see what happens:
+
+```text
+NAME                      READY   STATUS              AGE
+tracker-bb5867b8c-6bfvf   1/1     Terminating         13s
+tracker-bb5867b8c-7mdlv   0/1     ContainerCreating   0s
+tracker-bb5867b8c-8jwzp   1/1     Running             13s
+tracker-bb5867b8c-nngxn   1/1     Running             13s
+```
+
+The replacement was already on its way while the old one was still saying goodbye, and after about two seconds there were three again. Nobody had been told.
+
+![The desired state is compared with the real one, the difference is corrected, and it begins again](/images/tooling/desired-state.svg "A thermostat for containers")
+
+It is like a thermostat. You set it to 20 degrees, and you do not care whether somebody has opened a window. You know this idea from React as well, you describe how it should be, and somebody else works out the steps.
+
+## A Release Without a Gap
+
+In [Part VII](/docs/course/part7/shipping-it-again) there was nearly a second without an answer in each release. Kubernetes replaces the copies one at a time, and only removes an old one when a new one is ready. We gave it an image that does not exist, which is a mistake that happens to everybody:
+
+```text
+NAME                       READY   STATUS         AGE
+tracker-7997b7b4bf-5w2h4   0/1     ErrImagePull   8s
+tracker-bb5867b8c-7mdlv    1/1     Running        10s
+tracker-bb5867b8c-8jwzp    1/1     Running        23s
+tracker-bb5867b8c-nngxn    1/1     Running        23s
+```
+
+The new one never became ready, so all three old copies stayed, and no user would have noticed. `kubectl rollout undo deployment/tracker` cleans it up.
+
+## A Few Words
+
+| Word            | What it means                                                |
+| --------------- | ------------------------------------------------------------ |
+| _Pod_           | The smallest thing that runs, usually one container          |
+| _Deployment_    | The wish for a number of equal pods, and how to replace them |
+| _Service_       | One address in front of pods that come and go                |
+| _Node_          | A server that belongs to the cluster                         |
+| _Control plane_ | The part that holds the wishes and compares                  |
+
+Databases are the difficult part. A pod can be thrown away because the next one is just the same, and a database is not like that, its data is in one place. Many teams run everything in Kubernetes except for the database, and rent that one.
+
+## The Alternatives
+
+You could use _Docker Compose_ on one server, as we do. It restarts a container that has crashed, and it cannot do anything about a server that has crashed. For a surprising number of businesses it is good enough.
+
+You could use a _hosted platform_. Behind most of them there is something like Kubernetes, and somebody else is awake when it breaks.
+
+You could use a _simpler orchestrator_. _Docker Swarm_ is a part of Docker and can be learnt in an afternoon, and _Nomad_ also runs programs that are not containers. Both have fewer users, so there are fewer answers when you have a question.
+
+## What Comes Next
+
+Kubernetes is not a program that you download, there are dozens of versions of it for different purposes. In [Kubernetes Engines](/docs/tooling/kubernetes/kubernetes_engines) we sort them, and you can try the experiments from this page on your own computer.

@@ -1,15 +1,126 @@
 ---
-title: What are Object-Relation-Mappers?
-description: This article shows course contents of The POWA Project
+title: What are Object-Relational Mappers?
+description: The same questions as in the course, asked through an ORM, and what PostgreSQL gets to hear
 keywords:
   [
-    "javascript",
+    "orm",
+    "prisma",
+    "n+1 queries",
+    "sql",
+    "database performance",
     "the powa project",
-    "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## Two Ways to See an Expense
+
+For PostgreSQL an expense is a row, a few values next to each other, and one of them is the number of a category. For your program it is an object, and the category is an object inside of it. Both are reasonable, and they do not fit together. Somebody has to translate, in both directions, for every query.
+
+In the course we do it by hand, in `src/expenses.ts`. An _object-relational mapper_, or ORM, does it for you.
+
+![The program works with objects, the database works with rows, and the ORM translates between the two](/images/tooling/orm-translates.svg "A translator, with all that this means")
+
+A translator is a good picture for it. You can work with people whose language you do not speak. You also have to trust that they say what you mean, and once in a while it is a good idea to listen.
+
+## The Same Question
+
+Here is the list of the newest expenses, with the names of their categories, in Prisma 8:
+
+```ts
+import { db } from "./src/prisma/db.ts"
+
+const expenses = await db.orm.public.Expenses.select(
+  "id",
+  "spentOn",
+  "amountCents",
+  "note"
+)
+  .include("category", (category) => category.select("name"))
+  .orderBy([(e) => e.spentOn.desc(), (e) => e.id.desc()])
+  .limit(2)
+  .all()
+```
+
+The result is what you would like to have, with the category inside of the expense:
+
+```text
+{ id: 8, spentOn: '2027-04-01', amountCents: 3800, note: null, category: { name: 'coffee' } }
+```
+
+If you write `"amount"` instead of `"amountCents"`, there is a red line in your editor. This is the third place from Part IV that our own checker could not see.
+
+Now let's listen. PostgreSQL can write down every query it receives:
+
+```bash
+docker compose exec db psql -U powa -c "alter system set log_statement = 'all'" -c "select pg_reload_conf()"
+docker compose logs db --follow
+```
+
+This is what has arrived, a little shortened:
+
+```sql
+select id, spent_on, amount_cents, note,
+  (select coalesce(json_agg(json_build_object('name', c.name)), json_build_array())
+   from (select name from categories where id = expenses.category_id) as c
+  ) as category
+from expenses
+order by spent_on desc, id desc
+limit 2
+```
+
+It is not what we would have written, there is no `join` in it. It is a good query, though, and it was sent once. The names have been translated, the values travel as parameters, and the date has stayed a text and did not move to the day before. Somebody has thought about all the accidents of Part II, so you do not have to.
+
+## One Question, Nine Queries
+
+Here is a piece of code that looks harmless:
+
+```ts
+const expenses = await db.orm.public.Expenses.all()
+
+for (const expense of expenses) {
+  const category = await db.orm.public.Categories.where({
+    id: expense.categoryId,
+  }).first()
+  console.log(expense.amountCents, category?.name)
+}
+```
+
+It works, it is easy to read, and for our eight expenses the log shows nine queries. One for the list, and one for each row in it. This is known as the _N+1 problem_, and it is a very common reason why an application with an ORM is slow.
+
+On your computer you will never notice. With 50 rows on a page, and a database that is one millisecond away, it is a twentieth of a second. With 5,000 rows it is five seconds, and the person who wrote it left the company a year ago.
+
+The ORM has not done anything wrong. It has made a query look like any other line of code, so nobody thinks about how much it costs to put one into a loop. The answer is `include`, as above, which asks once. And the habit is to look at the log from time to time, and count.
+
+## Being Protected
+
+A good ORM also stops you from doing things that you would regret. Do you remember the shortcut that turned your furniture into coffee? This does not even compile in Prisma 8:
+
+```ts
+await db.orm.public.Expenses.deleteAll()
+```
+
+It wants a `where` first. If you really mean everything, you have to say so, with `.where(all())`. In SQL, `delete from expenses` is six syllables and no question.
+
+The rules of the database are still there, underneath. An amount of -1 is refused with the same message that you know, `violates check constraint "expenses_amount_cents_check"`. An ORM does not replace the rules in your tables, it is only one more program that has to follow them.
+
+## When to Use One
+
+| Your situation                                   | What usually fits          |
+| ------------------------------------------------ | -------------------------- |
+| Many tables, many simple queries, several people | An ORM                     |
+| A few queries that have to be fast               | SQL                        |
+| Reports with sums, windows and groups            | SQL, whatever else you use |
+| You are learning how a database works            | SQL, until it is boring    |
+
+It does not have to be one or the other. Nearly every ORM lets you write your own SQL where you need it, and most larger projects end up with both.
+
+## Checkpoint
+
+1. You have seen the list from an ORM, and the query that was sent for it.
+2. You have counted the queries of the loop, and there were nine.
+3. You have replaced the loop with an `include`, and there is one.
+4. You have switched off the log again, with `alter system reset log_statement` and `select pg_reload_conf()`. It writes down everything, including the notes of your users.
+
+## What Comes Next
+
+If you want to move the tracker to an ORM, you do not have to be brave. You have 17 tests that do not know anything about SQL, and the first exercise of [Swapping a Tool](/docs/course/part6/swapping-a-tool) is waiting for you.

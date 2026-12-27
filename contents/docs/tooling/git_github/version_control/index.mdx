@@ -1,15 +1,137 @@
 ---
-title: The importance of Version Control
-description: This article shows course contents of The POWA Project
+title: The Importance of Version Control
+description: Delete two days of work with one command, get it back with another, and find a mistake among a hundred commits in seven tries
 keywords:
   [
-    "javascript",
+    "git commit",
+    "git reflog",
+    "git bisect",
+    "branches",
+    "pull requests",
+    "commit messages",
     "the powa project",
-    "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## Losing Everything
+
+Let's throw away two commits and see how bad it is. Do this in a new folder and not in your project:
+
+```bash
+git init
+echo "one coffee" > list.txt
+git add . && git commit -m "Add the first coffee"
+echo "two coffees" >> list.txt
+git commit -am "Add another coffee"
+echo "three" >> list.txt
+git commit -am "Three coffees"
+```
+
+`git log --oneline` shows three commits. Now use the most feared command of all:
+
+```bash
+git reset --hard HEAD~2
+```
+
+It means "go back by two, and forget the rest". The file only has one line, and `git log` only knows the first commit. This is the moment when people turn pale. Ask Git what it has been doing lately:
+
+```bash
+git reflog
+```
+
+```text
+cebbc85 HEAD@{0}: reset: moving to HEAD~2
+3db8ccd HEAD@{1}: commit: Three coffees
+77de705 HEAD@{2}: commit: Add another coffee
+cebbc85 HEAD@{3}: commit (initial): Add the first coffee
+```
+
+They are all still there. `git reset --hard 3db8ccd` brings back all three lines, with the number that is on your screen. Git hardly ever deletes a commit, it only loses sight of it, and keeps it for some weeks. If something has been committed once, it is very difficult to lose it. If it has not, nobody can help you.
+
+This changes how you work. Commit early and often, it is the cheapest insurance that you will ever buy.
+
+## A Commit Is a Picture
+
+Many people believe that a commit contains the changes. It contains everything. Each commit refers to a complete picture of all files, and to the commit before it:
+
+```bash
+git cat-file -p HEAD
+```
+
+```text
+tree 614e7dc6b2bd19bc19d9a6468221dcfe6d16f105
+parent 22aef43c4bc3235094ab5afe4bccb0cbc34cdf50
+author You <you@example.com>
+```
+
+The `tree` is the picture. It sounds like a waste, and it is not, because a file that has not changed is stored only once, and all the pictures share it. When Git shows you a difference, it calculates it at this moment, by comparing two pictures.
+
+The long number is calculated from the content. If a single letter in the whole project was different, or anything in the history before it, the number would be another one. It is why we could use it as a version in [Part VII](/docs/course/part7/shipping-it-again), it stands for exactly this state and nothing else.
+
+![Each commit points to a complete picture and to the commit before it, and a branch is a name that points to a commit](/images/tooling/commits-and-branches.svg "Pictures in a row, and two names")
+
+This also explains branches. A _branch_ is a name that points to a commit, and it moves along when you commit something new. Creating one takes no time and no space, whatever the size of the project. So create one for every idea, even for the bad ones.
+
+## Two People, One Line
+
+When you merge two branches, Git takes the changes from both sides. It only needs you when both have changed the same line:
+
+```text
+<<<<<<< HEAD
+const LIMIT = 50
+=======
+const LIMIT = 100
+>>>>>>> new-idea
+```
+
+This is a _conflict_, and it sounds more dramatic than it is. Above the line is your version, below it is the other one. Delete the marks, leave what is right, and commit. What is right might be neither of them, so talk to the other person.
+
+Conflicts are the price for working apart, and the price grows with time. A branch that is one day old hardly ever has any. One that is a month old is a project of its own.
+
+## Finding a Needle
+
+Somebody tells you that a page is broken. It worked last month, and there have been a hundred commits since. You could read all of them. You could also let Git ask you:
+
+```bash
+git bisect start HEAD HEAD~100
+git bisect run npm test
+```
+
+Git jumps to the commit in the middle, runs the tests, and knows which half contains the mistake. Then it jumps to the middle of this half. We have hidden a mistake among 100 commits, and it was found after seven tries. For a thousand commits it would take ten.
+
+It only works if each commit is small and the project runs in each of them. If your commits are called "changes" and contain a week of work, you will find the needle in a haystack, and get the haystack.
+
+## The Sentence Next to the Picture
+
+`git blame` shows for each line who has written it and in which commit. The name is unfortunate, because most of the time you find yourself. What you want to know at this moment is not what has changed, you can see that. You want to know why.
+
+| Not very helpful  | Somebody will thank you                                         |
+| ----------------- | --------------------------------------------------------------- |
+| `fix`             | `Keep dates as text, they moved to the day before in Hong Kong` |
+| `update api.ts`   | `Retry only when the server did not answer`                     |
+| `final version 2` | `Remove the shop table, nobody has used it since March`         |
+
+Write it for a person who is tired and has a problem, there is a good chance that it is you.
+
+## Working With Others
+
+On GitHub, changes usually go through a _pull request_. You push your branch, and ask the others to take it into `main`. They can read it, ask questions and suggest something else, and the pipeline runs the tests in the meantime.
+
+It is easy to turn this into a ritual, where somebody types "looks good" under 900 lines. Nobody reads 900 lines. Keep it so small that a colleague can understand it while drinking a coffee, and explain in two sentences what it is for.
+
+## Checkpoint
+
+1. You have thrown away two commits and brought them back.
+2. You have created a conflict on purpose, on two branches, and solved it.
+3. Your expense tracker has a `.gitignore`, and `git log --oneline` tells its story to somebody who has never seen it.
+
+<details>
+<summary>What is the difference between git revert and git reset?</summary>
+
+`git reset` moves the name of the branch to an older commit, so it changes the history. It is fine as long as nobody else has it. `git revert` creates a new commit that does the opposite of an old one, so the history stays as it is, including the mistake. For everything that has been pushed, use `revert`. You cannot take back a picture that others already have on their wall.
+
+</details>
+
+## What Comes Next
+
+You know what you need for the course. If you would like to go deeper, the book [Pro Git](https://git-scm.com/book/en/v2) is free, and the chapter about the internals is the best one.

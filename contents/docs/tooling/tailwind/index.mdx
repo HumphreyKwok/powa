@@ -1,15 +1,70 @@
 ---
 title: TailwindCSS
-description: This article shows course contents of The POWA Project
+description: Why somebody would write a class called px-4, and why it is less silly than it looks
 keywords:
   [
-    "javascript",
+    "tailwindcss",
+    "css",
+    "utility classes",
+    "design system",
     "the powa project",
     "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## The Problem
+
+There is a style sheet with four thousand lines, and nobody dares to delete one.
+
+CSS is easy to write and hard to remove. A rule for `.card` applies to every card on every page, including the ones that you have forgotten. If you change it, something moves on a page you have not looked at for a year. So people do the safe thing and add a new rule below the old one, and next year there are five thousand.
+
+## The Option
+
+We could turn it around. Instead of giving a name to a thing and describing its look somewhere else, we write the look directly on the thing. The approach is called _utility classes_. Each class does one small job and never changes. _Tailwind CSS_ is the option that made it popular.
+
+```html
+<button class="rounded-md bg-teal-700 px-4 text-white">Save</button>
+```
+
+Nearly everybody dislikes this at first sight, and it is a fair reaction. We have been told for twenty years to keep the structure and the style apart. What has changed is that we build pages out of [components](/docs/programming/react). The button exists in one file, so its look can live in the same file, and when you delete the button, everything is gone.
+
+## The Why
+
+| What we get                                            | What we pay                                           |
+| ------------------------------------------------------ | ----------------------------------------------------- |
+| Changing one component cannot break another one        | Long lines that are hard to read                      |
+| Deleting a component deletes its style                 | It only works well together with components           |
+| Sizes and colours come from a fixed set, so they match | You have to look up the names for the first few weeks |
+| The style sheet stops growing after a while            | A build step that reads your code                     |
+
+The third row is the one that surprises people who are not designers. If you write CSS by hand, you will have a space of 14 pixels here and 17 there. In Tailwind, the spaces come in steps of 4, and the page looks tidy without anybody having decided it.
+
+## Reading It
+
+There is a system behind the names, and it is a small one:
+
+| Pattern                 | Example             | Meaning                                             |
+| ----------------------- | ------------------- | --------------------------------------------------- |
+| Property and size       | `px-4`, `mt-2`      | Space left and right, 16 pixels, or above, 8 pixels |
+| Property, colour, shade | `bg-teal-700`       | From 50, nearly white, to 950, nearly black         |
+| `hover:`, `focus:`      | `hover:bg-teal-800` | Only while the mouse is on it                       |
+| `sm:`, `lg:`            | `sm:grid-cols-2`    | From this width of the screen upwards               |
+| `dark:`                 | `dark:bg-slate-900` | Only for people who prefer a dark screen            |
+
+One unit is a quarter of the text size, usually 4 pixels, so `h-11` is 44 pixels. Install the extension for your editor, it completes the names and shows the CSS behind each of them.
+
+## When It Gets Too Long
+
+The answer to a long list of classes is not a shorter name for the list. It is a component. If three buttons have the same twelve classes, there should be one `Button`, as in [Part V](/docs/course/part5/making-it-presentable). Tailwind offers a way to collect classes under a new name, `@apply`, and if you use it a lot you have invented the old problem again.
+
+## The Alternatives
+
+You could write _plain CSS_, which has become a pleasant language. Variables, nesting and container queries need no tool at all. With a small project, or with people who like CSS and are disciplined, it is the simplest choice.
+
+You could use _CSS modules_. The rules are in a file next to the component, and the build makes sure that they cannot reach any other. You keep the names, and lose the fear.
+
+You could take a _library of components_ with a finished look, such as _MUI_ or _Bootstrap_. You are fast, and everybody can see which one it was.
+
+## What Comes Next
+
+Where do all these classes come from? There are millions of combinations, and our style sheet has 10 kB. The trick is in [The Magic Behind TailwindCSS](/docs/tooling/tailwind/the_magic_behind_tailwind), together with a colour that refuses to appear.

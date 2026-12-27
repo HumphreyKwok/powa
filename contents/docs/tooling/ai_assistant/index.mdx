@@ -1,0 +1,104 @@
+---
+title: Working with an AI Assistant
+description: Two hundred lines in ten seconds, and you are responsible for all of them
+keywords:
+  [
+    "ai assistant",
+    "agentic coding",
+    "llm",
+    "code review",
+    "hooks",
+    "context window",
+    "the powa project",
+  ]
+---
+
+<Note title="Last reviewed on 28 December 2026" type="note">
+  This topic changes faster than any other in the course. The page is about
+  habits and not about products, so it should stay useful for a while. If the
+  date above is long ago, read it with some suspicion.
+</Note>
+
+## The Problem
+
+You ask for a function that saves an expense, and ten seconds later there are two hundred lines that work. Who has made sure that O'Brien can buy a coffee?
+
+Somebody has to. The assistant will not be there when your table is gone, and nobody is going to call it at three in the morning. It has written the code, and you own it, including the parts that you have not read.
+
+Writing the code was never the hardest part, and now it is hardly a part at all. What is left is knowing what you want, and finding out whether you have got it.
+
+## The Option
+
+We treat an assistant like a new colleague who is very fast, has read nearly everything, and forgets you at the end of the day. You would not let such a person ship to your customers on the first morning, and you would not ignore them either. You would give them a clear task, tell them what they cannot know, and look at the result.
+
+There are many products, and they change every few weeks. Everything below should work with any of them.
+
+## The Why
+
+| What we get                                   | What we pay                                                     |
+| --------------------------------------------- | --------------------------------------------------------------- |
+| Boring code is written in seconds             | Reading code is harder than writing it, and there is more of it |
+| Somebody who answers questions at any time    | The wrong answers sound exactly as confident as the right ones  |
+| You can try three solutions instead of one    | It is easy to end up with something that nobody understands     |
+| A first version in a language you do not know | You do not learn what you have not done yourself                |
+
+The last row matters most for you at the moment. If you let an assistant write the lessons of this course, you will have an expense tracker, and you will not be able to repair it.
+
+## Use It Differently While You Learn
+
+Ask it to explain an error, after you have tried to understand it on your own for ten minutes. Ask for the difference between two things, or for an example with something else than coffee. Show it your solution and ask what could go wrong.
+
+Do not ask it for the solution. The struggle is not in the way of learning, it is the learning. You will notice the difference on the day when something is broken and the assistant is wrong about it.
+
+The exercises called "Defend" are good for this. Explain your decision, and let it argue against you.
+
+## Tell It What It Cannot Know
+
+An assistant knows a lot about the world and nothing about your constraints. If you do not mention them, it fills the gap with whatever is most common. Compare the two:
+
+> Write a function that saves an expense.
+
+> Write a function that saves an expense in PostgreSQL with `pg`. Amounts are whole cents. The values come from strangers, so use parameters. The same request can arrive twice, and there is a column `request_id` with a unique rule. Here is a function from the same file, follow its style.
+
+The second one is a small version of what this course does before each piece of code: the problem, the constraints, and the decision. If you cannot write it, you are not ready to ask, and it is worth finding that out before there are two hundred lines.
+
+It also shows where your knowledge goes. You can only ask for a request id if you know why there should be one.
+
+## Trust the Check, Not the Answer
+
+An assistant will tell you that everything is done and tested. It means well. Ask for evidence that does not depend on its opinion:
+
+1. **The type checker** finds what does not fit together.
+2. **The tests** find what has stopped working. Write down first what should be true, or read the tests more carefully than the code, because an assistant that writes both can make the same mistake twice.
+3. **The difference** shows what has really changed, `git diff`. Read all of it. If it is too long to read, the task was too large.
+4. **You** try it.
+
+![You describe the task, the assistant writes, the machine checks, you read the difference, and only then it is committed](/images/tooling/assistant-loop.svg "The assistant is fast, the checks are honest")
+
+Some assistants can run small programs of yours at certain moments, before a file is written or after a task is finished. They are usually called _hooks_. If you only set up one thing, set up this. A rule in a text is a wish that is forgotten when the conversation gets long, and a program runs every time.
+
+Commit before you begin. If the result is bad, throw it away and ask better, it is quicker than repairing it in ten steps.
+
+## Break It on Purpose
+
+Ask your assistant something that you know well, for instance, why our dates moved to the day before in Hong Kong. When the answer is right, say, "Are you sure? I think it is a bug in PostgreSQL."
+
+Some of them will stay with the truth. Others will apologise and explain to you, very politely, why it is a bug in PostgreSQL. Try it a few times, with different questions. An answer that changes because you have raised an eyebrow was not worth much in the first place, and you should know this about your colleague before you need them.
+
+## What Never Goes In
+
+Whatever you type or open may leave your computer. No passwords, no `.env`, and no data of your users, unless your company has a contract that allows it. Ask before you use it at work, many companies have a rule for it.
+
+It also works in the other direction. An assistant that reads a web page or a ticket can find instructions in there that somebody has hidden for it. You know the principle from [Part II](/docs/course/part2/never-trust-the-input), it is a stranger's text that might be mistaken for a command. So do not give it more permissions than the task needs, and look twice when it wants to delete, send or publish something.
+
+## The Alternatives
+
+You could work _without it_. You are slower with the boring parts, and you understand everything. For learning, and for the ten lines on which everything depends, it is still a very good way.
+
+You could only use it to _complete lines_ while you type. You stay in control of every decision, and you save your fingers more than your head.
+
+You could let _several of them work on their own_ while you do something else. It is impressive, and it moves all of your work to the end, where you have to read everything at once. It only makes sense when the checks are so good that you hardly have to.
+
+## What Comes Next
+
+Take one of the exercises that you have solved yourself, and let an assistant solve it too. Compare the two, and find something that each of them has done better. This is the most useful thing you can do with it today, and you will be able to judge the next product as well, whatever it is called.

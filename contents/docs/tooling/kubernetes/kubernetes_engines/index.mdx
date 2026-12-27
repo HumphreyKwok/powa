@@ -1,15 +1,97 @@
 ---
 title: Kubernetes Engines
-description: This article shows course contents of The POWA Project
+description: Kubernetes comes in many boxes, from one that fits on your laptop to one that somebody else looks after
 keywords:
   [
-    "javascript",
+    "kubernetes",
+    "k3s",
+    "kind",
+    "kubeadm",
+    "managed kubernetes",
+    "eks",
+    "gke",
     "the powa project",
-    "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## One Name, Many Boxes
+
+If you ask three companies whether they use Kubernetes, all of them might say yes, and none of them has the same thing. Kubernetes is a set of programs that work together, and somebody has to put them into a box, choose the missing parts, and keep it up to date. There are dozens of these boxes, and people call them _distributions_ or _engines_.
+
+The good news is that your descriptions work in all of them. The `tracker.yaml` from the [last page](/docs/tooling/kubernetes) does not know where it is running. So the choice of the box is not a decision about your application. It is a decision about who gets up at night.
+
+## What Is in the Box
+
+Each cluster has a few parts that are always the same, and a few that have to be chosen:
+
+| Part                     | Its job                                            | Who provides it                                 |
+| ------------------------ | -------------------------------------------------- | ----------------------------------------------- |
+| _API server_             | Everybody talks to it, `kubectl` as well           | Kubernetes                                      |
+| _etcd_                   | The database with all the wishes                   | Kubernetes, _k3s_ can use another one           |
+| _Controllers, scheduler_ | Compare, correct, and decide which node gets a pod | Kubernetes                                      |
+| _Container runtime_      | Really starts the containers                       | You choose, for example _containerd_ or _cri-o_ |
+| _Network_                | Gives each pod an address                          | You choose, for example _Flannel_ or _Cilium_   |
+| _Storage_                | Gives a pod a disk that survives it                | You choose, or your cloud provider              |
+
+![The upper parts are always the same, the lower ones have to be chosen, and an engine is somebody who has chosen for you](/images/tooling/what-an-engine-chooses.svg "Somebody has to choose the lower row")
+
+An engine is somebody's opinion about the lower half of this table. The more it has decided for you, the faster you can begin, and the more you will have to learn when you want something else.
+
+## Four Kinds
+
+**On your laptop, for learning.** _kind_ and _k3d_ run a whole cluster inside of Docker, _minikube_ in a small virtual machine, and _Docker Desktop_ has a switch for it in its settings. You can break it and throw it away. Please do not run anything important on it.
+
+**Small and complete.** _k3s_ is the whole of Kubernetes in a single program, with all the choices made. It was built for small devices, and it is a good box for one to a few servers. We used it for the experiments on the last page. It was ready in less than a minute, and it needed about 290 MB of memory before we had asked it for anything, and about 550 MB with our three tiny pods. It is small for Kubernetes, and it is more than the whole expense tracker needs.
+
+**By hand.** _kubeadm_ is the official tool for people who want to choose each part themselves, usually on their own servers. You decide about the runtime, the network, the storage and the addresses, and you are responsible for each of these decisions. I have written down the whole way, with one control plane and three workers, in [How to Set Up a Kubernetes Control Plane On-Premise](https://blog.hinzik.dev/posts/how-to-set-up-a-kubernetes-control-plane-on-premise). Read it even if you never do it, it shows what the other boxes hide.
+
+**Looked after by somebody else.** _EKS_ from Amazon, _GKE_ from Google and _AKS_ from Microsoft give you a cluster and take care of the control plane. You pay for your servers, and usually a fee for the cluster as well. It is what most companies with customers should use, because the control plane is the part that nobody wants to repair at three in the morning.
+
+## Choosing One
+
+| Your situation                          | A box that usually fits                                |
+| --------------------------------------- | ------------------------------------------------------ |
+| You want to understand it               | _kind_, _k3d_ or _minikube_                            |
+| A few servers of your own, a small team | _k3s_                                                  |
+| The data must not leave the building    | _kubeadm_, _k3s_ or a paid product such as _OpenShift_ |
+| Everything is in the cloud already      | The managed one from your provider                     |
+| One server, one application             | None, use Docker Compose                               |
+
+The last row is not a joke. If you count the hours that a cluster needs each month, updates alone are a regular appointment, there has to be something that it gives back.
+
+## Trying It
+
+You only need Docker. _k3d_ puts k3s into containers, so a whole cluster is gone with one command. Install it from [k3d.io](https://k3d.io), and `kubectl` from [kubernetes.io](https://kubernetes.io/docs/tasks/tools/). Then save the `tracker.yaml` from the last page, and do this:
+
+```bash
+k3d cluster create playground
+kubectl apply -f tracker.yaml
+kubectl get pods
+```
+
+Now repeat our experiments. Delete one of the pods, with `kubectl delete pod` and its name, and look again quickly. Then ask for something that does not exist, and take it back:
+
+```bash
+kubectl set image deployment/tracker app=traefik/whoami:does-not-exist
+kubectl get pods
+kubectl rollout undo deployment/tracker
+```
+
+When you are done, `k3d cluster delete playground` removes everything.
+
+## Checkpoint
+
+1. You have deleted a pod, and seen its replacement.
+2. You have shipped an image that does not exist, and the old pods did not care.
+3. You can say in one sentence why the expense tracker does not run on Kubernetes, and in another one what would have to change so that it should.
+
+<details>
+<summary>What a good second sentence sounds like</summary>
+
+It names a constraint and not a feature. "If an hour without it cost us customers", or "if five teams wanted to ship on the same servers every day". If your sentence begins with "because everybody uses it", try again.
+
+</details>
+
+## What Comes Next
+
+If you want to go further, read about _Services_ and _Ingress_, which bring users to your pods, and about _Helm_, which installs whole applications. You will find all of them in the guide on my blog. If you came from [Making it Alive](/docs/course/part7/making_it_alive), go back to your one small server, it is doing fine.
