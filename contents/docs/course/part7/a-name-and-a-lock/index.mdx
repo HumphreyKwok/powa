@@ -1,0 +1,226 @@
+---
+title: A Name and a Lock
+description: A stranger in the café reads your password, until the same traffic turns into noise
+keywords:
+  [
+    "https",
+    "tls",
+    "dns",
+    "nginx",
+    "reverse proxy",
+    "lets encrypt",
+    "certbot",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+You log in from a café, and a stranger two tables away reads your password. They did not guess it, they did not steal your phone, they only listened.
+
+We can play the stranger. This program sits between a browser and a server. It passes everything on, and writes down what it sees:
+
+```js:stranger.js
+import net from "node:net"
+
+const [host, port] = process.argv.slice(2)
+
+const cafe = net.createServer((browser) => {
+  const server = net.connect(Number(port), host)
+  browser.on("data", (data) => console.log(data.toString()))
+  browser.pipe(server).pipe(browser)
+  browser.on("error", () => server.destroy())
+  server.on("error", () => browser.destroy())
+})
+
+cafe.listen(5005, "127.0.0.1")
+```
+
+Start your application at home with `node server.ts`, and the stranger with `node stranger.js 127.0.0.1 4000`. Then open `http://127.0.0.1:5005`, log in, and look at the terminal of the stranger:
+
+```text
+POST /api/login HTTP/1.1
+Host: 127.0.0.1:5005
+content-type: application/json
+
+{"email":"alice@example.com","password":"alice-has-a-long-password"}
+```
+
+All our work in Part V, the slow hash, the hidden cookie, the ticket that is only stored as a hash, protects the password from the moment when it arrives. On the way it is a postcard. The Wi-Fi of the café, the company that owns the cable, and every machine in between can read it, and they can also change what is written on it.
+
+There is a smaller problem next to it. Our application has the address `203.0.113.10`, and nobody is going to remember that.
+
+## The Option
+
+We need three things, and they depend on each other. A _name_, so people can find us. A _certificate_, which proves to the browser that we really are who the name says, and which is the basis for encrypting everything. And somebody at the door who speaks the encrypted language, so our application does not have to.
+
+For the door we use _Nginx_, a server that has been doing this for more than twenty years. The certificate comes from _Let's Encrypt_, an organisation that gives them away for free, and a program called _Certbot_ fetches it.
+
+## The Why
+
+| What we get                                                  | What we pay                                                          |
+| ------------------------------------------------------------ | -------------------------------------------------------------------- |
+| Nobody on the way can read or change anything                | One or two more trips when a connection begins                       |
+| The browser knows that it is talking to us and not to a copy | A domain name, about the price of two coffees a year for a cheap one |
+| The page is allowed to use everything a browser offers       | A certificate that expires, and has to be renewed for ever           |
+| Our application does not know anything about encryption      | One more program between the user and the code                       |
+
+HTTPS is not a trade that we have to think about for long. The only interesting row is the third one on the right, and we will make sure that we never have to remember it.
+
+## A Name
+
+Buy a domain name from any provider, the ending does not matter. In its settings you will find the _DNS records_, the entries in the phone book of the internet. Add one:
+
+| Type | Name       | Value                      |
+| ---- | ---------- | -------------------------- |
+| `A`  | `expenses` | The address of your server |
+
+If your domain is `example.com`, your application will live at `expenses.example.com`. Then wait, and ask from time to time:
+
+```bash
+nslookup expenses.example.com
+```
+
+It can take a few minutes, sometimes longer. Every phone book on the way keeps a copy for a while, so do not be surprised if your phone knows the name and your laptop does not. Do not go on before the answer is the address of your server, the certificate depends on it.
+
+## Somebody at the Door
+
+On the server, install Nginx and Certbot:
+
+```bash
+ssh root@YOUR_SERVER
+apt install -y nginx certbot python3-certbot-nginx
+```
+
+Tell Nginx about our application, in a new file:
+
+```nginx:/etc/nginx/sites-available/tracker
+server {
+  listen 80;
+  server_name expenses.example.com;
+
+  location / {
+    proxy_pass http://127.0.0.1:4000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+  }
+}
+```
+
+It is called a _reverse proxy_. It takes every request for this name, and asks our application on the inside. The application believes that all visitors come from the same computer, so Nginx writes down who has really asked.
+
+Switch it on, and open the door in the firewall. The port 4000 from Part III has done its duty:
+
+```bash
+ln -s /etc/nginx/sites-available/tracker /etc/nginx/sites-enabled/
+rm /etc/nginx/sites-enabled/default
+nginx -t
+systemctl reload nginx
+ufw allow "Nginx Full"
+ufw delete allow 4000/tcp
+```
+
+`nginx -t` checks the file before you use it. Make it a habit, a missing semicolon would take down everything that is behind this door. Now `http://expenses.example.com` shows your login page. Do not log in yet, somebody might be sitting two tables away.
+
+## A Lock
+
+```bash
+certbot --nginx -d expenses.example.com --redirect
+```
+
+It asks for your email, and half a minute later there is a lock in the address bar. A lot has happened in this half minute. How does Let's Encrypt know that the name belongs to you? Certbot has claimed that it does. So Let's Encrypt answered with a riddle, "if this is your server, show me this text at this address". Certbot put the text there, they came and looked, and signed the certificate. This is why the name had to point to your server first.
+
+![Let's Encrypt gives a riddle, the server shows the answer under its name, and gets a certificate that browsers trust](/images/course/part7/certificate.svg "Prove that the name is yours")
+
+Every browser has a list of organisations that it trusts, and Let's Encrypt is one of them. It is a chain, the browser trusts them, they trust you, so the browser trusts you.
+
+The last step is to tell our application about it. The cookie should never travel without the lock again, so change `SECURE_COOKIE` to `true` in `/srv/tracker/.env`, and start the application again. Then create the first real user:
+
+```bash
+cd /srv/tracker
+docker compose up --detach --wait app
+docker compose run --rm app node add-user.ts you@example.com
+```
+
+`READ_ONLY` is gone together with the old settings. For the first time in this course, you can take out your phone in a real café and record a real coffee.
+
+## Break It on Purpose
+
+Let the stranger listen again. Any site with a lock will do, and `curl` can be told to go through port 5005:
+
+```bash
+node stranger.js www.postgresql.org 443
+curl -s -o /dev/null https://www.postgresql.org/ --connect-to ::127.0.0.1:5005
+```
+
+The terminal fills with noise. `curl` got its page, everything has passed through the hands of the stranger, and they cannot do anything with it. If they changed a single letter, the other side would notice and hang up.
+
+Look closely, though. Somewhere in the noise you can read `www.postgresql.org`. The first message has to say which site you want, because many of them share one address, and it is usually sent before the encryption begins. The stranger does not know what you are reading, and they do know where. HTTPS hides the letter and not the envelope.
+
+There is one more thing that can break, and it breaks by itself. A certificate from Let's Encrypt is valid for 90 days at the moment, it will be 64 from February 2027, and 45 from February 2028. This is done on purpose. If you had to renew it once in three years, you would do it by hand, and forget it. Since nobody can do it by hand every few weeks, everybody lets a computer do it. Certbot has already installed a timer for this. Check that it is there, and rehearse a renewal:
+
+```bash
+systemctl list-timers certbot.timer
+certbot renew --dry-run
+```
+
+## Checkpoint
+
+1. `https://expenses.example.com` shows a lock, on your phone, without Wi-Fi.
+2. `http://expenses.example.com` leads you to the one with the lock.
+3. `http://YOUR_SERVER:4000` does not answer any more.
+4. In the developer tools, the cookie has a tick at `Secure`.
+5. The rehearsal of the renewal has succeeded.
+6. You have recorded something you have bought today, and it is still there tomorrow.
+
+## The Alternatives
+
+You could use _Caddy_ instead of Nginx. It fetches and renews the certificates on its own, and the whole configuration for our application would be two lines. For a new project it is an excellent choice. We used Nginx because you are going to meet it at work, and because you have now seen each step.
+
+You could put a _service in front of your server_, such as _Cloudflare_. It takes care of the certificate, keeps copies of your files near your users, and stops many attacks before they reach you. You have to trust this company, because the encryption ends there, and it can read everything that passes through.
+
+You could let _your cloud provider_ do it, with a load balancer that has the certificate and sends the requests to one or more servers. When there are several servers you need one anyway. It often costs more than our whole server.
+
+You could let _Node speak HTTPS_ itself. It can, and there would be one program less. Then your application has to load new certificates while it is running, and it needs the right to use the port 443, which is reserved for the administrator.
+
+You could _sign the certificate yourself_. Everything is encrypted, and every browser shows a frightening warning, because nobody it trusts has signed it. It is fine for a test, and it teaches your users to click on "continue anyway", which is the opposite of what you want.
+
+## Exercises
+
+1. **Extend.** The first request to `http://` still travels without a lock, before it is sent to the right place. Tell the browser to never even try. The header is called `Strict-Transport-Security`.
+
+<details>
+<summary>Answer</summary>
+
+In the part of the file that Certbot has added, with `listen 443`:
+
+```nginx
+add_header Strict-Transport-Security "max-age=31536000" always;
+```
+
+The browser remembers it for a year, and changes `http` to `https` on its own. Begin with a small number, for example 300 seconds. If your certificate breaks, nobody who has seen this header can visit you without it, and you cannot take it back.
+
+</details>
+
+2. **Diagnose.** After a change, the page says `502 Bad Gateway`. Who has written this message, and what do you know already?
+
+<details>
+<summary>Answer</summary>
+
+Nginx has written it. So the name works, the certificate works, the firewall is open and Nginx is running, that is a lot of good news in three words. Only the program behind it does not answer. Look at `docker compose ps` and `docker compose logs app`. It is the same method as with the three walls in Part III, find out how far you got.
+
+</details>
+
+3. **Defend.** Someone says that your expense tracker has no secrets, so it does not need HTTPS. Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Show them the terminal of the stranger. The password is a secret even when the coffee is not, since people use the same one for their email. Mention that without a lock, somebody on the way could also change the page and add something to it. Then talk about the price, which is a domain name and half a minute.
+
+</details>
+
+## What Comes Next
+
+Your application has a name, a lock and its first real user. Now this user finds a mistake. You repair it in ten minutes, and in [Shipping It Again](/docs/course/part7/shipping-it-again) we find out why they still have it on the next day.

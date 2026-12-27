@@ -1,0 +1,259 @@
+---
+title: Shipping It Again
+description: You fixed the bug yesterday and your users still have it, so a computer takes over the tedious part
+keywords:
+  [
+    "ci/cd",
+    "github actions",
+    "continuous deployment",
+    "rollback",
+    "docker registry",
+    "automation",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+You fixed the bug yesterday. It took you ten minutes. Your users still have it, and they are writing to you about it.
+
+The correction is on your laptop. To bring it to them, you have to run the checks and the tests, build an image for the right processor, send a few hundred MB to the server, change a file and start it again. It takes a quarter of an hour, and you know that something could go wrong. So you wait until there is more to ship, because it is not worth it for a single line.
+
+This is how it begins. Because shipping is unpleasant, you do it rarely. Because you do it rarely, there are thirty changes in each release. Because there are thirty changes, something breaks, and nobody knows which of them it was. So shipping becomes even more unpleasant.
+
+You have done all of it by hand twice in this course, and it was meant to be tedious. The code is nothing more than a piece of text if you do not deploy it, and yesterday's correction is still a piece of text.
+
+## The Option
+
+We write the steps down once, in a file, and let a computer do them after every push. The approach is known as _CI/CD_, continuous integration and continuous delivery, and people use the words for almost everything. For us it is a chain of steps where each one only begins if the one before has succeeded.
+
+The computer belongs to _GitHub_, and the product is called _GitHub Actions_. It is convenient because our code is already there. If your code is not on GitHub yet, this is the moment, create a repository and push your project to it. The page about [Git & GitHub](/docs/tooling/git_github) has the commands.
+
+## The Why
+
+| What we get                                                    | What we pay                                                    |
+| -------------------------------------------------------------- | -------------------------------------------------------------- |
+| A correction reaches the users a few minutes after the push    | You wait those minutes, even for a single word                 |
+| Nothing is shipped without passing the tests                   | The tests have to be trustworthy, a flaky one blocks everybody |
+| Every release is small, so you know what has broken it         | Mistakes that no test has seen are shipped quickly as well     |
+| Everybody on the team can ship, not only the one who knows how | A machine outside of your control holds a key to your server   |
+
+The last row on the right is serious, and we are going to make this key as small as possible.
+
+![A push runs the tests, builds an image, stores it and asks the server to start it, and a red test stops everything](/images/course/part7/pipeline.svg "Each step only begins if the last one was green")
+
+## On the Server
+
+Let's begin at the end of the chain. The server gets one small program that knows how to start a certain version:
+
+```bash:server/deploy.sh
+#!/usr/bin/env bash
+# Usage: deploy.sh <commit>. Starts this version, or goes back to the last one.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+tag="${SSH_ORIGINAL_COMMAND:-${1:-}}"
+if [[ ! "$tag" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "Usage: deploy.sh <commit>" >&2
+  exit 1
+fi
+
+previous="$(sed -n 's/^TAG=//p' .env)"
+
+start() {
+  sed -i "s/^TAG=.*/TAG=$1/" .env
+  docker compose pull --quiet app
+  docker compose up --detach --wait app
+}
+
+if start "$tag"; then
+  echo "Running $tag"
+else
+  echo "$tag does not work, going back to $previous" >&2
+  docker compose logs --tail 20 app migrate >&2
+  start "$previous"
+  exit 1
+fi
+```
+
+A version is the number of a commit, 40 letters and digits that Git has given to exactly this state of your code. The program writes it into `.env`, fetches the image, starts it, and waits until it is healthy. If it does not become healthy, it goes back to the version from before, without asking anybody.
+
+GitHub needs a key to run it. If we gave it the key of `root`, then whoever breaks into our GitHub account would own the server. So there is a new user, and a new key that only opens one door:
+
+```bash
+ssh-keygen -t ed25519 -f deploy_key -N ""
+scp server/deploy.sh server/compose.yaml root@YOUR_SERVER:/srv/tracker/
+scp deploy_key.pub root@YOUR_SERVER:/tmp/
+ssh root@YOUR_SERVER
+chmod +x /srv/tracker/deploy.sh
+useradd --create-home --groups docker deploy
+mkdir -p /home/deploy/.ssh
+echo "restrict,command=\"/srv/tracker/deploy.sh\" $(cat /tmp/deploy_key.pub)" > /home/deploy/.ssh/authorized_keys
+chown -R deploy:deploy /home/deploy/.ssh /srv/tracker
+chmod 700 /home/deploy/.ssh
+exit
+```
+
+The part with `command=` is the clever one. Whatever somebody tries to run with this key, the server only ever runs `deploy.sh`, and hands over what they have typed as `SSH_ORIGINAL_COMMAND`. Our program refuses everything that is not a commit. With this key you can start one of our own versions, and nothing else.
+
+## In the Repository
+
+```yaml:.github/workflows/ship.yml
+name: Ship
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency: ship
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_USER: powa
+          POSTGRES_PASSWORD: powa_local_only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U powa -h 127.0.0.1"
+          --health-interval 2s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npx tsc
+      - run: npm test
+```
+
+The first job gets an empty computer with a PostgreSQL next to it, the same version as ours. It fetches the code, installs the packages, and runs the two commands you have been using at home. There is nothing new in it, and that is the good part. If the tests needed anything special from your laptop, you would find out now.
+
+```yaml:.github/workflows/ship.yml
+  ship:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          push: true
+          tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
+          build-args: VERSION=${{ github.sha }}
+```
+
+`needs: test` is the most important line of the whole file. Without a green test there is no image. The image goes into a _registry_, which is a warehouse for images, and GitHub has one as well. The last step rings at the door of our server:
+
+```yaml:.github/workflows/ship.yml
+      - name: Start it on the server
+        env:
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.KNOWN_HOSTS }}
+          SERVER: ${{ secrets.SERVER }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          (umask 077 && echo "$SSH_KEY" > ~/.ssh/id_ed25519)
+          ssh "deploy@$SERVER" "$GITHUB_SHA"
+```
+
+Three _secrets_ belong into the settings of your repository, under "Secrets and variables". `SSH_KEY` is the content of `deploy_key`, `SERVER` is the address, and `KNOWN_HOSTS` is what `ssh-keyscan YOUR_SERVER` prints on your own computer. The last one makes sure that GitHub talks to your server and not to somebody who pretends to be it. Delete `deploy_key` from your computer afterwards.
+
+Two more things only have to be done once. In `/srv/tracker/.env`, change `IMAGE` to `ghcr.io/your-name/your-repository`, in small letters. If your repository is private, the server has to log in to the warehouse with `docker login ghcr.io`, as the user `deploy`, with a token that may only read packages.
+
+Now change a word in the page, commit it, push it, and open the tab called "Actions".
+
+## Break It on Purpose
+
+A chain like this has two brakes, and you should have used both of them before you need them.
+
+**The first brake is the tests.** Remove `and user_id = $2` from the `delete` in `src/expenses.ts`, and push it. The first job turns red, because Bob has deleted a coffee that belongs to Alice. The second job never begins, and your users have not noticed anything. Think about how this day would have ended without the test.
+
+**The second brake is the server.** Some mistakes are invisible for the tests, for instance, a program that needs a setting that only exists on your laptop. Add this at the end of `src/app.ts`, then push it:
+
+```ts
+if (!process.env.ONLY_ON_MY_LAPTOP && process.env.NODE_ENV === "production") {
+  throw new Error("a mistake that no test has seen")
+}
+```
+
+The tests are green, the image is built, and on the server the application falls over at once. `deploy.sh` waits for it to become healthy, gives up, shows you the last lines of the log, and starts the version from before. In our rehearsal, all of this took seven seconds.
+
+What did the users see? We asked for `/health` every tenth of a second during a normal release, and there was no answer for 0.9 seconds, while the old container was stopping and the new one was starting. Our page did not mind. It repeats a question that got no answer, and it sends a request id with each new expense, so somebody who pressed Save in the wrong second had to wait a little longer. You have built this in Part IV against a bad network, and it turns out to protect you from yourself.
+
+There is one case where going back does not help. If the new version has removed a column, the old version is not going to find it. So never remove something in the same release that stops using it. First ship the code that does not need the column, and remove it a week later. It is the three steps from Part II again, in the other direction.
+
+## Checkpoint
+
+1. You push a change, do nothing else, and see it on your phone.
+2. `https://expenses.example.com/health` shows the number of your latest commit.
+3. You have seen a red test stop a release.
+4. You have seen the server go back on its own.
+5. On your computer, `ssh -i deploy_key deploy@YOUR_SERVER "ls /"` prints the usage of `deploy.sh`, and not the files on the server. If you have deleted the key already, even better.
+
+## The Alternatives
+
+You could use the same idea with _another product_. _GitLab CI/CD_, _Jenkins_ and _CircleCI_ all have jobs, steps and secrets, and the file looks similar. If your team has one of them, use it.
+
+You could let _the server look for new versions_ itself, every few minutes, instead of being told. Then nobody outside needs a key at all, which is safer. You do not see as easily whether a release has worked, and you wait a little longer.
+
+You could write _a script on your laptop_ that does all the steps. It is a good beginning, and for one person it may be good enough. It works on your laptop, with your keys, while you are not on holiday.
+
+You could let a person _press a button_ before the last step. In many companies somebody has to agree to each release, and sometimes the law wants it. It is called continuous delivery, and without the button it is continuous deployment. Keep the button for a good reason, and not because you do not trust the tests.
+
+## Exercises
+
+1. **Extend.** Let the chain also run for pull requests, but without shipping anything.
+
+<details>
+<summary>Answer</summary>
+
+Add `pull_request:` below `on:`, and a condition to the second job:
+
+```yaml
+ship:
+  needs: test
+  if: github.ref == 'refs/heads/main'
+```
+
+Now you can see whether a change is green before it gets into `main`. Together with a rule in the settings of the repository, that nothing gets into `main` without a green test, nobody can forget it any more.
+
+</details>
+
+2. **Diagnose.** The tests are green, the image is in the registry, and the last step fails with `Host key verification failed`. You have moved to a new server yesterday, with the same name. What has happened, and why is it a good sign?
+
+<details>
+<summary>Answer</summary>
+
+The new server has another key than the one you have written into `KNOWN_HOSTS`. For GitHub it looks as if a stranger was sitting at the address of your server, and so it does not talk to them. Fetch the new one with `ssh-keyscan`, after you have made sure that it really is your server. Many guides switch this check off, and then you would never find out about the stranger.
+
+</details>
+
+3. **Defend.** Your manager thinks that shipping several times a day is dangerous, and prefers one large release each month. Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+They are afraid of breaking something, and you are too, so begin there. Compare one change that you can take back within seconds with a hundred changes at the same time, where nobody knows which of them it was. Be honest about what has to be in place first, tests you trust and a way back. If the users need to be prepared, a change can be shipped and switched on later.
+
+</details>
+
+## What Comes Next
+
+You can go to bed now, everything ships itself. In the last article, [When It Breaks at Night](/docs/course/part7/when-it-breaks-at-night), we look at what happens while you are asleep, beginning with a backup that has run every night for a year and contains nothing at all.

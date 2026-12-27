@@ -1,0 +1,223 @@
+---
+title: When It Breaks at Night
+description: The backup has run every night for a year, there was never an error, and the file is empty
+keywords:
+  [
+    "backup",
+    "restore",
+    "monitoring",
+    "structured logging",
+    "health check",
+    "incident",
+    "operations",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+The backup has run every night for a year. There was never an error, and all of the files are empty.
+
+This is the line that produced them, and you will find it in many guides:
+
+```bash
+docker compose exec -T db pg_dump -U powa powa > backup.sql
+```
+
+It is correct, until somebody renames the user. Try it on your own computer, with a name that does not exist, and look at the result:
+
+```bash
+docker compose exec -T db pg_dump -U nobody powa > backup.sql
+ls -l backup.sql
+```
+
+There is a message on the screen, and there is a file with 0 bytes. The terminal creates the file before it starts the program, so there will always be a file, whatever happens afterwards. At three in the morning there is no screen. If you compress it on the way, with `| gzip > backup.sql.gz`, it is even worse, the file has 20 bytes, and the whole line reports a success, because the last program in it was successful in compressing nothing.
+
+You would find out on the day when you need it. A backup is a promise about a day in the future, and nobody has ever checked whether it can be kept.
+
+This is what the last article of this course is about. Your application is going to run for months without you. Something will break, and the question is who notices it first, you, a computer, or your users.
+
+## The Option
+
+We can prepare for three questions, and each of them gets a small and boring answer.
+
+1. _Is it still alive?_ Somebody outside asks every minute.
+2. _What has happened?_ The application writes down what it does, in a form that can be searched.
+3. _Can we get it back?_ The backup is restored every night, to prove that it can be.
+
+## The Why
+
+| What we get                                             | What we pay                                                |
+| ------------------------------------------------------- | ---------------------------------------------------------- |
+| You know about a problem before your users write to you | Somebody might wake you up, sometimes for nothing          |
+| You can find out what happened at 3:14 last night       | Logs take space, and they can contain secrets              |
+| A lost server costs a day at most                       | A few minutes of work for the server each night            |
+| You sleep better                                        | An afternoon now, for something that you hope to never use |
+
+How much of this do you need? You wrote it down before the first line of code, in the [constraints](/docs/introduction/tradeoffs). An hour without the application is annoying and not a disaster. Losing something that has been saved is not acceptable. So we spend very little on being always available, and a bit more on the backup.
+
+## A Backup That Proves Itself
+
+```bash:server/backup.sh
+#!/usr/bin/env bash
+# Writes a backup, proves that it can be restored, and keeps two weeks.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+mkdir -p backups
+file="backups/$(date +%F).dump"
+db() { docker compose exec -T db "$@"; }
+count() { db psql -U powa -d "$1" -Atc "select count(*) from expenses"; }
+
+db pg_dump -U powa --format=custom powa > "$file.part"
+
+db dropdb -U powa --if-exists restore_check
+db createdb -U powa restore_check
+db pg_restore -U powa -d restore_check --exit-on-error < "$file.part"
+
+original="$(count powa)"
+restored="$(count restore_check)"
+db dropdb -U powa restore_check
+
+if ((original > 0 && restored == 0)); then
+  echo "The backup has $restored expenses, the database $original" >&2
+  exit 1
+fi
+
+mv "$file.part" "$file"
+find backups -name "*.dump" -mtime +14 -delete
+echo "$file: $restored expenses, $(du -h "$file" | cut -f1)"
+```
+
+The third line is the difference between this program and the one from the beginning. `set -e` stops at the first error, and `pipefail` does not forget an error in the middle of a chain. The file gets its real name only at the very end, so a file called `2027-04-02.dump` is always a complete one.
+
+Then it does what nobody does by hand. It creates an empty database next to the real one, restores the backup into it, counts the expenses, and throws it away. The restore is rehearsed every night. On the day when you need it, it is a routine.
+
+![The database is dumped, the dump is restored into an empty database and counted, and only then it is called a backup](/images/course/part7/proven-backup.svg "It is a backup after you have restored it")
+
+Send it to the server, make it executable with `chmod +x backup.sh`, and let _cron_ run it every night at three. `crontab -e` opens the list:
+
+```text
+0 3 * * * /srv/tracker/backup.sh >> /var/log/tracker-backup.log 2>&1
+```
+
+One thing is still missing. The backup is on the same disk as the database, and in Part I we said what this is worth. Fetch it from another computer, so that somebody who breaks into the server cannot delete the copies as well:
+
+```bash
+rsync -a root@YOUR_SERVER:/srv/tracker/backups/ ~/tracker-backups/
+```
+
+## Writing Down What Happens
+
+At the moment our application only says something when it fails. If somebody writes to you, "it was very slow yesterday evening", you have nothing to look at. So there is one line for each request:
+
+```ts:src/log.ts
+  response.on("finish", () => {
+    const line = {
+      time: new Date().toISOString(),
+      method,
+      path,
+      status: response.statusCode,
+      ms: Math.round(performance.now() - start),
+      user: response.locals.user?.id,
+    }
+    console.log(JSON.stringify(line))
+  })
+```
+
+It is JSON and not a nice sentence, because a program is going to read it. These two lines answer most of the questions you will ever have about your server, `jq` is a small tool that searches in JSON, `apt install jq` gets it:
+
+```bash
+docker compose logs app --no-log-prefix --since 24h | jq -R 'fromjson? | select(.status >= 500)'
+docker compose logs app --no-log-prefix --since 24h | jq -R 'fromjson? | select(.ms > 1000)'
+```
+
+Look at what is not in there. There is no note, no amount, and certainly no password. A log is copied to many places and read by many people, and it is often protected much worse than the database. Write down that something has happened, and not what your users have typed.
+
+Logs also grow. A server that has been running for a year can stop because its disk is full of messages saying that everything is fine. This is why there is a `max-size` in our `compose.yaml`, five files with 10 MB each, and the oldest one goes.
+
+## Somebody Who Asks
+
+`restart: unless-stopped` starts the application again when it crashes. It does not help when the whole server is gone, or the certificate has expired, or your provider has a bad day. A server cannot tell you that it is dead.
+
+So somebody outside has to ask. There are services for this, many of them are free for one address, and _Uptime Kuma_ is a program that you could run yourself, on another computer. Give it `https://expenses.example.com/health`, let it ask every minute, and tell it how to reach you. This one address checks a surprising number of things. The name, the certificate, Nginx, the application and the database all have to be in order, or there is no answer.
+
+Set it up so that it writes to you after three failures and not after one. A release takes the application away for a moment, and a message that is usually wrong is soon a message that nobody reads.
+
+## Break It on Purpose
+
+It is better to have the first fire on an afternoon that you have chosen. Take half an hour, and do the following on your real server:
+
+1. **Stop the database**, `docker compose stop db`. How long does it take until somebody tells you? What does the page say to a user? What is in the log? Start it again.
+2. **Lose everything.** Fetch the latest backup to your computer first. Then run `docker compose down --volumes`, take a deep breath, and bring it back:
+
+```bash
+docker compose up --detach --wait db
+docker compose exec -T db pg_restore -U powa -d powa --exit-on-error < backups/2027-04-02.dump
+docker compose up --detach --wait app
+```
+
+Look at your watch while you do it. In our rehearsal, the machine needed six seconds, and nearly all of the time was a human being looking for the right command. So write them down, in a file called `RUNBOOK.md` in your repository. When it happens for real, you will be tired and nervous, and you will be very grateful to the person who has written it.
+
+What was saved after the last backup is gone. In the worst case it is a whole day. Is this good enough? For an expense tracker it probably is, you still have the receipts. For a shop it is not, and then you would copy the write-ahead log to another computer all the time, the same log that has saved your coffee in Part I.
+
+## Checkpoint
+
+1. `backup.sh` prints the number of your expenses, and the file is on another computer.
+2. You change the user in `backup.sh` to one that does not exist. It ends with an error, and there is no new file that looks like a backup.
+3. You have received a message because your application was gone.
+4. You have restored a backup, and you know how long it takes.
+5. There is a `RUNBOOK.md`, and somebody else has understood it.
+
+## The Alternatives
+
+You could rent a _managed database_. Backups, updates and a second copy that takes over are included, and you can go back to any minute of the last week. For data that belongs to your customers it is usually worth the price. Restore a backup there too, once, before you need it.
+
+You could collect _errors in a service_ such as _Sentry_. Every error arrives with the lines of code that lead to it, also the ones that happen in the browser of a user, which our log never sees. It is the first thing to add when there are real users.
+
+You could build _dashboards_ with _Prometheus_ and _Grafana_. You see how everything develops over months, and you can ask questions that you have not thought of before. For a single server it is more work than the application itself.
+
+You could _do nothing_, and wait until somebody writes to you. If you are the only user, this is honest. The backup is the one thing that you should not skip, because it is the only one that you cannot do afterwards.
+
+## Exercises
+
+1. **Extend.** The backup writes into a log that nobody reads. How would you find out that it has not run for a week?
+
+<details>
+<summary>Answer</summary>
+
+The hard part is that nothing happens, and nothing does not send a message. The usual way is to turn it around. The program tells a service outside "I am done" after each success, for example with `curl` to an address that only you know, and the service writes to you if it has not heard anything for a day. It is known as a _dead man's switch_. An error in the program, a full disk and a dead server all have the same effect, and you hear about each of them.
+
+</details>
+
+2. **Diagnose.** It is three in the morning, and your phone says that `/health` does not answer. Write down the first five things that you would check, from the outside to the inside.
+
+<details>
+<summary>Answer</summary>
+
+Can you open the page on your phone, or is it only the one who asks? Does the name lead to the right address, and is the certificate still valid? Can you reach the server with `ssh`? Is Nginx running, `systemctl status nginx`? Are the containers healthy, `docker compose ps`, and what do they say, `docker compose logs --tail 50`? And, before all of this, has somebody shipped something in the last hour? If yes, go back first and think afterwards.
+
+</details>
+
+3. **Defend.** Someone asks why you restore a backup every night, when it has worked every time so far. Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Show them the file with 0 bytes, it has "worked" for a year as well. Say what it costs, some seconds of a server that is bored at three in the morning. Compare it with what you would lose. Then be honest about what it does not prove, that the backup is also on another computer, and that anybody knows how to use it.
+
+</details>
+
+## What Comes Next
+
+This was the last article. Ten days ago you had a notebook with three coffees in it, and it found one.
+
+Look at what happens now when you buy one. You press a button on your phone. The request finds its way through a phone book, a certificate and a firewall. Nginx opens the door, Express finds the right function, somebody checks who you are and whether the amount makes sense, and PostgreSQL writes a short note into its log before it tells you that it is saved. If the answer gets lost, the page asks again, and it is still one coffee. Tonight at three it will be copied, and the copy will be tested.
+
+You have built every one of these pieces, and broken most of them. None of the tools is the best one, and all of them will be replaced one day, some of them by you. The questions will stay the same. What is the problem? What do we pick? What do we pay for it, and why is that a good deal for us? What else could we have done?
+
+There is a lot that we have left out. You have not seen tests in a real browser, pages with several addresses, or an application that runs on more than one server. If you want to go deeper and take your time, [Full Stack Open](https://fullstackopen.com/en/) from the University of Helsinki covers many of these topics well.
+
+Before that, use your tracker for a month. You will find something that annoys you, and you know what to do about it.
+
+Happy coding.
