@@ -1,0 +1,295 @@
+---
+title: Authenticating Users
+description: You are logged in with the right password, and you are reading somebody else's expenses
+keywords:
+  [
+    "authentication",
+    "authorisation",
+    "sessions",
+    "cookies",
+    "password hashing",
+    "scrypt",
+    "idor",
+    "the powa project",
+  ]
+---
+
+## The Problem
+
+Bob has an account. He logs in with his own password, changes one number in the address, and deletes a coffee that belongs to Alice.
+
+There was nothing wrong with the login. The password was checked, the server knew that this was Bob, and it knew that he was asking for the expense with the number 1. It had both pieces of information, and nobody has put them together.
+
+This is one of the most common holes in real applications, more common than any clever attack, and it hides behind a login page that makes everybody feel safe. There are two questions, and they sound so similar that they are often answered as if they were one.
+
+- **Who are you?** This is _authentication_, and a password is one way to answer it.
+- **Are you allowed to do this?** This is _authorisation_, and it has to be answered again for each request and each row.
+
+Our expense tracker answers neither of them. Whoever knows the address can read and delete everything, which is why the copy on the internet is still read-only.
+
+## The Option
+
+HTTP forgets you after each request, we have seen that in Part III. So after a correct password, the server hands you something to show the next time, like the ticket of a cloakroom. We use a _session_. The ticket is a long random number, the server keeps a list of valid tickets, and the browser stores yours in a _cookie_ and sends it along with each request.
+
+We write it ourselves, with nothing but what Node brings along. In a real project you might not, and at the end you will know what you are buying.
+
+## The Why
+
+| What we get                                               | What we pay                                                 |
+| --------------------------------------------------------- | ----------------------------------------------------------- |
+| The browser sends the cookie on its own, no script needed | The browser also sends it when a stranger's page asks it to |
+| No script can read the ticket, not even our own           | Our command-line tool has to keep its own cookie            |
+| Logging out really works, we delete the ticket            | One more question to the database for each request          |
+| We know every step                                        | Every step is our responsibility                            |
+
+The third row is why we prefer sessions here. When a phone gets lost, you want to close the door at once, and not in an hour.
+
+## Storing a Password
+
+You never store it. If somebody steals your database, they should not get the passwords, which most people also use for their email.
+
+What you store is a _hash_, the result of a function that only works in one direction. When somebody logs in, you calculate the hash of what they have typed, and compare. There are many such functions, and the obvious ones are a bad choice for exactly the reason you would pick them. They are fast.
+
+We have measured it on a laptop. `sha256`, a well-known hash, can be calculated about 1.3 million times per second. Somebody with a stolen list and a file of common passwords is done before lunch. The one we use, _scrypt_, is slow by design and needs a lot of memory. The same laptop manages about seven per second. For a person who logs in once a week, a seventh of a second is nothing. For a thief it is the difference between one minute and four months.
+
+```ts:src/passwords.ts
+const COST = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 1024 * 1024 }
+const KEY_LENGTH = 32
+
+const derive = promisify<string, Buffer, number, object, Buffer>(scrypt)
+
+export async function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(16)
+  const key = await derive(password, salt, KEY_LENGTH, COST)
+  return `${salt.toString("hex")}:${key.toString("hex")}`
+}
+```
+
+The _salt_ is a random number that is stored next to the hash. Without it, two people with the same password would have the same hash, and one guess would open both accounts. The function runs in the kitchen and not at the table, to stay with the waiter from Part III, so nobody else has to wait for it.
+
+## Giving Everything an Owner
+
+We need users, tickets, and an owner for each expense:
+
+```sql:migrations/005_create_users.sql
+create table users (
+  id int generated always as identity primary key,
+  email text not null,
+  password_hash text not null
+);
+
+create unique index users_email_idx on users (lower(email));
+
+create table sessions (
+  token_hash text primary key,
+  user_id int not null references users (id) on delete cascade,
+  expires_at timestamptz not null
+);
+
+alter table expenses add column user_id int references users (id);
+```
+
+You might ask why `user_id` is allowed to be empty, an expense without an owner makes no sense. You are right, and you also know the answer. The table is full, and the old rows have no owner yet. This is the change we have been practising for since [Changing Your Mind](/docs/course/part2/changing-your-mind): let it be empty, fill it, forbid it.
+
+Filling it is the job of `add-user.ts`, a small program that asks for a password and calls `createUser`. Expenses without an owner go to the first user, and that is you. Afterwards the second migration closes the door:
+
+```sql:migrations/006_expenses_need_an_owner.sql
+alter table expenses alter column user_id set not null;
+
+create index expenses_user_id_idx on expenses (user_id, spent_on);
+```
+
+```bash
+node migrate.ts
+node add-user.ts you@example.com
+node migrate.ts
+```
+
+If your table has expenses in it, the first run stops at the second file and says `column "user_id" of relation "expenses" contains null values`. This is the database keeping its promise, nothing is lost. Create the user, run it again, and it goes through.
+
+There is no page where strangers can sign up. The constraint says that only the owner may see the data, so whoever needs an account gets one from you. It is a page that nobody can attack, because it does not exist.
+
+## Logging In
+
+```ts:src/users.ts
+export async function login(
+  email: string,
+  password: string
+): Promise<{ user: User; token: string }> {
+  const { rows } = await pool.query<User & { password_hash: string }>(
+    "select id, email, password_hash from users where lower(email) = lower($1)",
+    [email]
+  )
+  const [found] = rows
+  const isCorrect = await isPassword(password, found?.password_hash ?? NOBODY)
+  if (!found || !isCorrect) throw new Problem(401, "Wrong email or password")
+
+  const token = randomBytes(32).toString("base64url")
+  await pool.query(
+    `insert into sessions (token_hash, user_id, expires_at)
+     values ($1, $2, now() + make_interval(days => $3))`,
+    [hashToken(token), found.id, SESSION_DAYS]
+  )
+  return { user: { id: found.id, email: found.email }, token }
+}
+```
+
+There are three small decisions in here that are worth a sentence each. The message does not say which of the two was wrong, otherwise a stranger could find out who has an account. For the same reason we check a password even when the email does not exist, `NOBODY` is the hash of a random one, because an answer that comes back much faster is also an answer. And the database only stores a hash of the ticket, so a stolen copy of the table does not open any session.
+
+The ticket goes into a cookie, and the settings matter more than the code:
+
+```ts:src/session.ts
+export function setToken(response: Response, token: string) {
+  response.cookie(COOKIE, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.SECURE_COOKIE === "true",
+    maxAge: SESSION_DAYS * DAY_MS,
+  })
+}
+```
+
+| Setting    | What it prevents                                                       |
+| ---------- | ---------------------------------------------------------------------- |
+| `httpOnly` | A script that got into the page cannot read the ticket                 |
+| `sameSite` | A stranger's page cannot send a `POST` with your ticket on it          |
+| `secure`   | The ticket never travels without encryption, we turn it on in Part VII |
+| `maxAge`   | A forgotten laptop is not logged in forever                            |
+
+On the other side, there is one function that everybody has to pass:
+
+```ts:src/session.ts
+export async function requireUser(
+  request: Request,
+  response: Response,
+  next: NextFunction
+) {
+  const user = await findUser(readToken(request))
+  if (!user) throw new Problem(401, "Please log in")
+  response.locals.user = user
+  next()
+}
+```
+
+```ts:src/app.ts
+  // Everything below this line needs a login.
+  app.use("/api", requireUser)
+```
+
+The position of this line is a decision too. A new route is protected unless you put it above on purpose. If you had to add the check to each route, you would forget it in one of them.
+
+![The ticket says who you are, and the condition in the query says what belongs to you](/images/course/part5/two-questions.svg "Two questions for every request")
+
+## Break It on Purpose
+
+Now everybody has to log in, and we are exactly where Bob was at the beginning. Create a second user, log in as Bob in a private window, and open the console there. Your first coffee has the number 1:
+
+```js
+await fetch("/api/expenses/1", { method: "DELETE" })
+```
+
+If `removeExpense` still looks as it did yesterday, the answer is `204`, and your coffee is gone. The server knew who was asking, and it did not care.
+
+The solution is one condition, and it belongs into the query:
+
+```ts:src/expenses.ts
+export async function removeExpense(userId: number, id: number): Promise<void> {
+  const { rowCount } = await pool.query(
+    "delete from expenses where id = $1 and user_id = $2",
+    [id, userId]
+  )
+  if (rowCount === 0) throw new Problem(404, `There is no expense ${id}`)
+}
+```
+
+Bob now gets a `404`. Not a `403`, which would mean "it exists, and it is not yours", because even that is none of his business.
+
+Every function in `src/expenses.ts` gets `userId` as its first parameter. We put it first on purpose, now `npx tsc` complains about every single call that has forgotten it. The checker cannot know what belongs to whom, but it can make sure that you have thought about it everywhere.
+
+## The Page
+
+`App` asks the server who we are, and shows either the login or the tracker. What has been in `App` until now moves into `Tracker`:
+
+```tsx:web/App.tsx
+export function App() {
+  const [user, setUser] = useState<User | null>(null)
+  const [isChecking, setIsChecking] = useState(true)
+
+  useEffect(() => {
+    api
+      .me()
+      .then(setUser)
+      .catch(() => setUser(null))
+      .finally(() => setIsChecking(false))
+  }, [])
+```
+
+```tsx:web/App.tsx
+  if (isChecking) return <p className="p-6">One moment...</p>
+  if (!user) return <LoginForm api={api} onLogin={setUser} />
+  return <Tracker api={api} user={user} onLogout={logout} />
+```
+
+This looks like security, and it is only politeness. Everything in the browser belongs to the user, who can change it as they like. The page hides what would not work anyway. The server is the one that decides.
+
+There are two more files that you should take from the [repository](https://github.com/humphreykwok/powa/tree/main/examples/expense-tracker/part-5). `src/limit.ts` stops somebody who tries passwords one after another, after ten failures it says "try again in 15 minutes". And the command-line tool has learnt to log in, it is not a browser, so it has to keep the cookie in a file on its own.
+
+## Checkpoint
+
+1. Without a login, `curl -i http://127.0.0.1:4000/api/expenses` says `401`.
+2. You see all of your old expenses, and Bob sees nothing.
+3. As Bob, try to delete, change, repeat and split the expense with the number 1. Nothing works, and Alice's list has not changed.
+4. In the console, `document.cookie` is empty although you are logged in.
+5. You log out, press the back button of the browser, and every click leads to an error or to the login.
+6. The eleventh wrong password in a row says `429`.
+
+Do not ship this yet. Until there is HTTPS, a password would travel through the café in plain text, and in Part VII we are going to watch it do that.
+
+## The Alternatives
+
+You could use a _JWT_, a ticket that contains your name and is signed by the server. The server does not have to look it up, it only checks the signature, which is attractive when there are many servers. In return, a ticket that is out in the world stays valid until it expires, logging out does not really exist. Many projects add a list of blocked tickets, and then they have sessions again.
+
+You could let _somebody else ask for the password_, "Sign in with Google" and the like, which uses a protocol called _OAuth_. There are no passwords to protect, and most people like it. You depend on that company, and on what it wants to know about your users.
+
+You could use _passkeys_. The device of the user has a private key and proves it with a finger or a face, much like the key that you use for your server. Nobody can steal it from your database, and nobody can type it into a fake page. It is where the web is going, and it takes more code than a password.
+
+You could use a finished _library or service_, such as _Better Auth_, _Auth0_ or _Keycloak_. For an application with customers this is usually the right choice, resetting a password alone is more work than this whole article. You still have to write `and user_id = $2` yourself, no service in the world knows whose coffee it is.
+
+## Exercises
+
+1. **Extend.** Add a button that says "Log out everywhere". What does it have to delete?
+
+<details>
+<summary>Answer</summary>
+
+All tickets of this user:
+
+```ts
+await pool.query("delete from sessions where user_id = $1", [userId])
+```
+
+It is one line because the tickets are in our database. With signed tickets you would have to find another way to tell every server that they are not valid any more. Changing the password should do the same, think of the reason why people change it.
+
+</details>
+
+2. **Diagnose.** Alice and Bob share an office, and since yesterday Alice cannot log in. She is certain that her password is correct, and she gets `429`. What has happened, and what is the weakness in our design?
+
+<details>
+<summary>Answer</summary>
+
+Somebody has typed ten wrong passwords for her email, perhaps on purpose. Our limit counts for each email, so anybody can lock anybody out for 15 minutes. If we counted for each address on the network instead, Alice and Bob would share a limit, because their office has a single address. Larger systems combine both and slow down instead of locking. There is no best solution, you have to decide which of the two annoys you less.
+
+</details>
+
+3. **Defend.** A colleague has hidden the Delete button for people who are not allowed to delete, and says that this is enough. Answer in four short sentences: the problem, the option, why, and the alternatives.
+
+<details>
+<summary>What a good answer covers</summary>
+
+Open the console and delete something without the button, it takes ten seconds and no argument is better. Then say that hiding it is still a good idea, for the user, and that it answers a different question. Explain where the real check belongs, as close to the data as possible, so nobody can walk around it. Mention what it costs, one condition in each query.
+
+</details>
+
+## What Comes Next
+
+The application is complete. It has a login, it is pleasant to look at, and as far as you know, it works. "As far as you know" is the subject of [Part VI](/docs/course/part6), which begins with a set of tests that are all green, and an application that is broken.
