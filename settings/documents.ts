@@ -17,10 +17,12 @@ export const Documents: Paths[] = [
       {
         title: "Prerequisites",
         href: "/prerequisites",
+        comingSoon: true,
       },
       {
         title: "Course Curriculum",
         href: "/curriculum",
+        comingSoon: true,
       },
       {
         title: "Setup",
@@ -40,6 +42,22 @@ export const Documents: Paths[] = [
         title: "Creating Data Source",
         href: "/datasource",
       },
+      {
+        title: "Designing the Tables",
+        href: "/designing-the-tables",
+      },
+      {
+        title: "Asking Better Questions",
+        href: "/asking-better-questions",
+      },
+      {
+        title: "Measuring the Trade-off",
+        href: "/measuring-the-trade-off",
+      },
+      {
+        title: "A Database of Your Own",
+        href: "/a-database-of-your-own",
+      },
     ],
   },
   {
@@ -50,6 +68,22 @@ export const Documents: Paths[] = [
         title: "Communicating with Datasource",
         href: "/communicating_with_datasource",
       },
+      {
+        title: "Reading and Writing from Code",
+        href: "/reading-and-writing-from-code",
+      },
+      {
+        title: "Never Trust the Input",
+        href: "/never-trust-the-input",
+      },
+      {
+        title: "All or Nothing",
+        href: "/all-or-nothing",
+      },
+      {
+        title: "Changing Your Mind",
+        href: "/changing-your-mind",
+      },
     ],
   },
   {
@@ -57,8 +91,20 @@ export const Documents: Paths[] = [
     href: "/course/part3",
     items: [
       {
+        title: "How Data Travels",
+        href: "/how-data-travels",
+      },
+      {
         title: "The Node Runtime",
         href: "/the_node_runtime",
+      },
+      {
+        title: "Shipping It Once",
+        href: "/shipping-it-once",
+      },
+      {
+        title: "Building the API",
+        href: "/building-the-api",
       },
     ],
   },
@@ -70,6 +116,18 @@ export const Documents: Paths[] = [
         title: "Communicating With Backend",
         href: "/communicating_with_backend",
       },
+      {
+        title: "Who Is Allowed to Ask",
+        href: "/who-is-allowed-to-ask",
+      },
+      {
+        title: "Agreeing on the Data",
+        href: "/agreeing-on-the-data",
+      },
+      {
+        title: "When the Network Fails",
+        href: "/when-the-network-fails",
+      },
     ],
   },
   {
@@ -80,6 +138,18 @@ export const Documents: Paths[] = [
         title: "The Old-fashioned React",
         href: "/the_old_fashioned-react",
       },
+      {
+        title: "State and Forms",
+        href: "/state-and-forms",
+      },
+      {
+        title: "Making It Presentable",
+        href: "/making-it-presentable",
+      },
+      {
+        title: "Authenticating Users",
+        href: "/authenticating-users",
+      },
     ],
   },
   {
@@ -87,8 +157,20 @@ export const Documents: Paths[] = [
     href: "/course/part6",
     items: [
       {
+        title: "What Is Worth Testing",
+        href: "/what-is-worth-testing",
+      },
+      {
         title: "Testing your Endpoints",
         href: "/testing",
+      },
+      {
+        title: "A Database for Tests",
+        href: "/a-database-for-tests",
+      },
+      {
+        title: "Swapping a Tool",
+        href: "/swapping-a-tool",
       },
     ],
   },
@@ -100,15 +182,31 @@ export const Documents: Paths[] = [
         title: "Making it Alive",
         href: "/making_it_alive",
       },
+      {
+        title: "A Name and a Lock",
+        href: "/a-name-and-a-lock",
+      },
+      {
+        title: "Shipping It Again",
+        href: "/shipping-it-again",
+      },
+      {
+        title: "When It Breaks at Night",
+        href: "/when-it-breaks-at-night",
+      },
     ],
   },
   {
     spacer: true,
   },
   {
+    title: "Overview",
+    href: "/programming",
+    heading: "Programming Knowledge",
+  },
+  {
     title: "JavaScript",
     href: "/programming/javascript",
-    heading: "Programming Knowledge",
     items: [
       {
         title: "ES6 Syntax",
@@ -140,9 +238,13 @@ export const Documents: Paths[] = [
     spacer: true,
   },
   {
+    title: "Overview",
+    href: "/tooling",
+    heading: "Tooling",
+  },
+  {
     title: "Git & GitHub",
     href: "/tooling/git_github",
-    heading: "Tooling",
     items: [
       {
         title: "Version Control",
@@ -155,7 +257,7 @@ export const Documents: Paths[] = [
     href: "/tooling/prisma",
     items: [
       {
-        title: "What are Object-Relation-Mappers?",
+        title: "What are Object-Relational Mappers?",
         href: "/orms",
       },
     ],
@@ -190,4 +292,11 @@ export const Documents: Paths[] = [
       },
     ],
   },
+  {
+    title: "Working with an AI Assistant",
+    href: "/tooling/ai_assistant",
+  },
 ]
+
+/** Overview pages that are not written yet and have no entry in the sidebar. */
+export const UnlistedComingSoon = ["/course"]

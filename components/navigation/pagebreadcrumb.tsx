@@ -1,5 +1,6 @@
 import { Fragment } from "react"
 
+import { isComingSoon } from "@/lib/pageroutes"
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -19,16 +20,21 @@ export default function PageBreadcrumb({ paths }: { paths: string[] }) {
           </BreadcrumbItem>
 
           {paths.map((path, index) => {
-            const href = `/docs/${paths.slice(0, index + 1).join("/")}`
+            const page = `/${paths.slice(0, index + 1).join("/")}`
+            const href = `/docs${page}`
 
             return (
               <Fragment key={path}>
                 <BreadcrumbSeparator />
                 <BreadcrumbItem>
                   {index < paths.length - 1 ? (
-                    <BreadcrumbLink href={href} className="a">
-                      {toTitleCase(path)}
-                    </BreadcrumbLink>
+                    isComingSoon(page) ? (
+                      toTitleCase(path)
+                    ) : (
+                      <BreadcrumbLink href={href} className="a">
+                        {toTitleCase(path)}
+                      </BreadcrumbLink>
+                    )
                   ) : (
                     <BreadcrumbPage className="b">
                       {toTitleCase(path)}
