@@ -41,7 +41,8 @@ async function parseMdx<Frontmatter>(rawMdx: string) {
           preCopy,
           rehypeCodeTitles,
           rehypeKatex,
-          rehypePrism,
+          // A language the highlighter does not know is shown as plain code.
+          [rehypePrism, { ignoreMissing: true }],
           rehypeSlug,
           rehypeAutolinkHeadings,
           postCopy,
