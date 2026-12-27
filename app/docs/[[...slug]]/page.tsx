@@ -68,6 +68,19 @@ export async function generateMetadata({ params }: PageProps) {
     title: `${frontmatter.title} - ${Settings.title}`,
     description: frontmatter.description,
     keywords: frontmatter.keywords,
+    alternates: { canonical: `/docs/${pathName}` },
+    openGraph: {
+      ...Settings.openGraph,
+      type: "article",
+      url: `/docs/${pathName}`,
+      title: frontmatter.title,
+      description: frontmatter.description,
+    },
+    twitter: {
+      ...Settings.twitter,
+      title: frontmatter.title,
+      description: frontmatter.description,
+    },
     ...(lastUpdated && {
       lastModified: new Date(lastUpdated).toISOString(),
     }),

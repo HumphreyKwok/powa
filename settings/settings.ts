@@ -1,4 +1,4 @@
-export const url = "https://powa.courses"
+export const url = "https://powa.hinzik.dev"
 export const siteicon = "/logo.svg"
 
 export const gtm = "GTM-XXXXXXX"
@@ -13,7 +13,7 @@ export const keywords = [
   "The POWA Project",
   "open source",
 ]
-export const urlimage = ""
+export const urlimage = "/images/og-image.png"
 export const imagealt = "The POWA Project"
 export const twitterhandle = "@humphreydkwok"
 
