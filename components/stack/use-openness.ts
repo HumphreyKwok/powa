@@ -7,6 +7,14 @@ const ENDS_AT = 0.4
 /** The time it takes to cover most of the remaining distance. */
 const EASE_MS = 150
 
+/** Above each other, and not side by side. */
+function isAbove(scene: HTMLElement | null, steps: HTMLElement | null) {
+  if (!scene || !steps) return false
+  const { left, right } = scene.getBoundingClientRect()
+  const text = steps.getBoundingClientRect()
+  return left < text.right && right > text.left
+}
+
 const clamp = (value: number) => Math.min(Math.max(value, 0), 1)
 
 type Options = {
@@ -65,8 +73,8 @@ export function useOpenness({ scene, steps, isForcedOpen }: Options): number {
 
   useEffect(() => {
     const findStep = () => {
-      // On a phone the text is read below the scene, not in the middle.
-      const isStacked = window.matchMedia("(max-width: 1023px)").matches
+      // When the text is below the scene, it is read further down.
+      const isStacked = isAbove(scene.current, steps.current)
       const top = steps.current?.getBoundingClientRect().top ?? Infinity
       const line = Math.min(
         window.innerHeight * (isStacked ? 0.75 : 0.5),
@@ -89,7 +97,7 @@ export function useOpenness({ scene, steps, isForcedOpen }: Options): number {
       window.cancelAnimationFrame(frame.current)
       frame.current = 0
     }
-  }, [steps, wake])
+  }, [scene, steps, wake])
 
   return step
 }
