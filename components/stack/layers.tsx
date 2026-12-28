@@ -38,6 +38,15 @@ type ScreenLayerProps = {
   onSend: (what: string, amount: string) => Promise<boolean>
 }
 
+/** The last line adds up the rest, the lines have to match the total. */
+function getLines(expenses: readonly Expense[]): readonly Expense[] {
+  if (expenses.length <= VISIBLE_ROWS) return expenses
+  const newest = expenses.slice(0, VISIBLE_ROWS - 1)
+  const rest = expenses.slice(VISIBLE_ROWS - 1)
+  const cents = rest.reduce((sum, expense) => sum + expense.cents, 0)
+  return [...newest, { id: 0, what: `${rest.length} more`, cents }]
+}
+
 function getStatus(trip: Trip | null, lastTrip: Trip | null): string {
   if (trip && !trip.reply) return "Sending"
   if (lastTrip?.isRefused) return lastTrip.reply ?? ""
@@ -117,7 +126,7 @@ export function ScreenLayer({
           {getStatus(trip, lastTrip)}
         </p>
         <ul className="mt-[0.2em] flex-1 overflow-hidden">
-          {expenses.slice(0, VISIBLE_ROWS).map(({ id, what, cents }) => (
+          {getLines(expenses).map(({ id, what, cents }) => (
             <li
               key={id}
               className={cn(
@@ -125,7 +134,7 @@ export function ScreenLayer({
                 id > 3 && "stack-new"
               )}
             >
-              <span>{what}</span>
+              <span className="truncate">{what}</span>
               <span>{formatCents(cents)}</span>
             </li>
           ))}
