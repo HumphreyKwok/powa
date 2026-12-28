@@ -1,6 +1,6 @@
 ---
 title: Part II - Manipulating Data
-description: A command-line tool that talks to your database, and the five surprises on the way there
+description: A command-line tool that talks to your database, and what goes wrong on the way there
 keywords:
   [
     "nodejs",
@@ -12,9 +12,13 @@ keywords:
   ]
 ---
 
-At the end of Part I you had a database and one way to use it, typing SQL into a terminal. That is fine for you and for nobody else. In this part we write a program that does it for them.
+You have a database, and the only way to use it is to type SQL into a terminal. That is fine for you and for nobody else, so we write a program that does it for them.
 
-It sounds like the easy part, since the hard questions about the data have been answered. It is the part where most of the accidents happen, though. As soon as a program stands between a person and the data, there are two languages, two ideas of what a number is, and a gap between any two lines where the power could go out.
+It sounds like the easy part, and it is where most of the accidents happen. As soon as a program stands between a person and the data, there are two languages, two ideas of what a number is, and a gap between any two lines where the power could go out.
+
+## Problems You Will Solve
+
+<PartArticles part="part2" />
 
 ## What You Will Have
 
@@ -22,17 +26,7 @@ A command-line tool that adds, lists, changes, splits and deletes expenses. It i
 
 ![You type a command, the tool sends a query with the values in a separate envelope, and PostgreSQL writes to the disk](/images/course/part2/journey-of-one-expense-2.svg "The journey of one expense, part two")
 
-Compare it with the picture from Part I, there is one new stop. The tool translates what you type into something the database understands, and what the database answers into something that you understand.
-
-## Five Articles
-
-| Article                                                                           | What does not add up                                         |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| [Communicating with Datasource](/docs/course/part2/communicating_with_datasource) | The program prints the right answer and never ends           |
-| [Reading and Writing from Code](/docs/course/part2/reading-and-writing-from-code) | One more coffee for 38.00, and the total is 1,540,038.00     |
-| [Never Trust the Input](/docs/course/part2/never-trust-the-input)                 | A note of 27 characters deletes your table                   |
-| [All or Nothing](/docs/course/part2/all-or-nothing)                               | You paid 218.00, and the database says 180.00                |
-| [Changing Your Mind](/docs/course/part2/changing-your-mind)                       | The new column is in the file, and it is not in the database |
+There is one new stop since Part I. The tool translates what you type into something the database understands, and what the database answers into something that you understand.
 
 ## Before You Start
 
