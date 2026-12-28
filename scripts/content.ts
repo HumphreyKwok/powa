@@ -74,7 +74,6 @@ function removeCustomComponents() {
     "TabsList",
     "TabsTrigger",
     "pre",
-    "Mermaid",
   ]
 
   return (tree: Node) => {

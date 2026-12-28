@@ -59,7 +59,6 @@ function removeCustomComponents() {
         "TabsList",
         "TabsTrigger",
         "pre",
-        "Mermaid",
     ];
     return (tree) => {
         visit(tree, "mdxJsxFlowElement", (node, index, parent) => {
