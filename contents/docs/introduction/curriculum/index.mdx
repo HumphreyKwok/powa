@@ -1,27 +1,73 @@
 ---
 title: Curriculum and Content Arrangement
-description: This article shows the curriculum and content arrangement of The POWA Porject
+description: Seven parts, thirty articles and ten days, and what you will have at the end of each of them
 keywords:
   [
-    "javascript",
+    "curriculum",
+    "study plan",
+    "ten days",
     "the powa project",
     "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## One Application
 
-## Curriculum
+There are no toy examples in this course. We build one application from the first day to the last, an expense tracker, and every article adds something to the one before. At the end it runs on the internet with your own login, and you can keep using it.
 
-The first five sections of the course covers:
+![A click travels through DNS, Nginx, Express and PostgreSQL to the disk and back, and the backup is stored somewhere else](/images/course/part7/journey-of-one-expense-7.svg "The journey of one expense, complete")
 
-1. How to create a data srouce that keeps and manages the data
-2. How to build a CLI tool that directly communicate with the data source
-3. How to create a backend API that communiates with the data source
-4. How to build a frontend GUI that send requests to the backend API
-5. How to decorate the frontend GUI and make it responsive
+This is what happens when you press Save on the last day. It looks like a lot, but we begin with three of these boxes and add the others one at a time, and you will have broken most of them at least once.
 
-The later sections of the course shall cover authentications, deployments, CI/CD and the ecosystem.
+## Seven Parts
+
+We start at the bottom, with the data, and work our way up to the screen. Most courses go the other way around. We do it like this because everything else exists to serve the data, and a mistake down there is the most expensive one to correct.
+
+1. [Storing Data](/docs/course/part1): how to create a data source that keeps your expenses, refuses the ones that make no sense, and answers questions about them.
+2. [Manipulating Data](/docs/course/part2): how to build a command-line tool that communicates with the data source.
+3. [Building Backend](/docs/course/part3): how to create an API in front of the data source, and how to put it on a server for the first time.
+4. [Consuming Backend](/docs/course/part4): how to write programs that use the API, and what to do when the answer is wrong, late or missing.
+5. [Building Frontend](/docs/course/part5): how to build an interface that works on a phone, and how to make sure that people only see their own expenses.
+6. [Testing](/docs/course/part6): how to find out whether all of this works, before your users do.
+7. [Deployment](/docs/course/part7): how to give it a name and a lock, ship a change within minutes, and get everything back after a disaster.
+
+## Ten Days
+
+I recommend you to finish the course in ten successive days. This is how the thirty articles fit into them:
+
+| Day | Articles                                                                                                                                                                                                                                                             | In the evening you have                                     |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| 1   | [Creating Data Source](/docs/course/part1/datasource), [Designing the Tables](/docs/course/part1/designing-the-tables), [Asking Better Questions](/docs/course/part1/asking-better-questions), [Measuring the Trade-off](/docs/course/part1/measuring-the-trade-off) | Answers about your expenses, with nothing installed         |
+| 2   | [A Database of Your Own](/docs/course/part1/a-database-of-your-own), [Communicating with Datasource](/docs/course/part2/communicating_with_datasource), [Reading and Writing from Code](/docs/course/part2/reading-and-writing-from-code)                            | A database on your computer, and a tool that talks to it    |
+| 3   | [Never Trust the Input](/docs/course/part2/never-trust-the-input), [All or Nothing](/docs/course/part2/all-or-nothing), [Changing Your Mind](/docs/course/part2/changing-your-mind)                                                                                  | A tool that survives attacks, crashes and second thoughts   |
+| 4   | [How Data Travels](/docs/course/part3/how-data-travels), [The Node Runtime](/docs/course/part3/the_node_runtime), [Shipping It Once](/docs/course/part3/shipping-it-once)                                                                                            | Ten lines of your code on a rented server                   |
+| 5   | [Building the API](/docs/course/part3/building-the-api), [Communicating With Backend](/docs/course/part4/communicating_with_backend), [Who Is Allowed to Ask](/docs/course/part4/who-is-allowed-to-ask)                                                              | An API, and a first page that uses it                       |
+| 6   | [Agreeing on the Data](/docs/course/part4/agreeing-on-the-data), [When the Network Fails](/docs/course/part4/when-the-network-fails), [The Old-fashioned React](/docs/course/part5/the_old_fashioned-react)                                                          | A Save button you can trust, and your first React page      |
+| 7   | [State and Forms](/docs/course/part5/state-and-forms), [Making It Presentable](/docs/course/part5/making-it-presentable), [Authenticating Users](/docs/course/part5/authenticating-users)                                                                            | An application that is pleasant to look at, with a login    |
+| 8   | [What Is Worth Testing](/docs/course/part6/what-is-worth-testing), [Testing your Endpoints](/docs/course/part6/testing), [A Database for Tests](/docs/course/part6/a-database-for-tests), [Swapping a Tool](/docs/course/part6/swapping-a-tool)                      | 17 tests, and the courage to replace the web framework      |
+| 9   | [Making it Alive](/docs/course/part7/making_it_alive), [A Name and a Lock](/docs/course/part7/a-name-and-a-lock)                                                                                                                                                     | Your own address with HTTPS                                 |
+| 10  | [Shipping It Again](/docs/course/part7/shipping-it-again), [When It Breaks at Night](/docs/course/part7/when-it-breaks-at-night)                                                                                                                                     | Releases that run by themselves, and a backup you can trust |
+
+You will notice that we deploy on day 4 and not on day 10. The code is nothing more than a piece of text if you do not deploy it, so we do it early, while there is very little that could go wrong. Days 9 and 10 have only two articles, because servers and domain names have their own idea of time.
+
+Two things cost money, a small server from day 4 and a domain name on day 9. The [Setup](/docs/introduction/setup) page has the details, and what to do if you would rather not pay.
+
+## What a Day Looks Like
+
+Reading is the short part, it takes between twenty and forty minutes a day. The rest of the time goes into building, and I cannot tell you how long it takes, because it depends on how often something breaks. Some of it breaks on purpose.
+
+Every article has the same shape. It opens with something that does not add up, then you build the part that explains it, and break it to see what the error looks like. A _Checkpoint_ tells you whether everything works, and three exercises ask you to add something, to find a mistake, and to defend a decision.
+
+If you run out of time, stop after a Checkpoint. It is the one place where everything is known to work, so you can continue from there tomorrow. If you get lost, there is a finished copy of the application for the end of each part in the [repository](https://github.com/humphreykwok/powa/tree/main/examples/expense-tracker).
+
+## Four Questions
+
+POWA stands for the four questions that we ask about every tool: what is the _Problem_, which _Option_ do we pick, _Why_ is it a good deal for us, and what are the _Alternatives_? You could forget the names of all the tools in this course and still get something out of it, as long as you remember the questions. [Constraints and Trade-offs](/docs/introduction/tradeoffs) is the article behind them.
+
+## What We Leave Out
+
+Ten days are not enough for everything. There are no tests in a real browser, no pages with several addresses, no mobile application, no GraphQL, and no application that runs on more than one server. You will know enough to learn each of them on your own, and more importantly, to ask whether you need them.
+
+## Where to Begin
+
+Take the short test on the [Prerequisites](/docs/introduction/prerequisites) page if you are not sure about your programming. If you are, begin with [Part I](/docs/course/part1).
