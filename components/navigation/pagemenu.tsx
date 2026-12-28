@@ -15,7 +15,7 @@ export default function PageMenu({ isSheet = false }) {
         if ("spacer" in item) {
           return (
             <div key={`spacer-${index}`} className="my-2 mr-3">
-              <hr className="border-t border-gray-300" />
+              <hr className="border-t" />
             </div>
           )
         }

@@ -1,0 +1,289 @@
+/*
+ * The application as three slabs that come apart. `--open` goes from 0, one
+ * flat window, to 1, three separate layers. The script only writes that one
+ * number, everything else follows from it here.
+ */
+
+/* One unit of the drawing. Registered, so that it means the same everywhere. */
+@property --u {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 16px;
+}
+
+@property --pull {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --chip-level {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+
+:root {
+  --stack-screen: #fffafb;
+  --stack-server: #fa3860;
+  --stack-database: #74102b;
+  --stack-dark: #260d12;
+  --stack-edge: #8c2743;
+}
+
+.dark {
+  --stack-edge: #0d0305;
+}
+
+.stack-scene {
+  --open: 0;
+  --u: clamp(15.5px, 4.35vw, 17px);
+  /* Without a unit, they are multiplied with --u where they are used. */
+  --width: 20;
+  --height: 18.5;
+  --gap: 14.2;
+  --closed-scale: 1;
+  --open-scale: 0.64;
+  --padding: 1.1;
+  --title: 2.1;
+  --line: 1.62;
+  --lines-from: 6.4;
+  --app: 1.16;
+  display: grid;
+  place-items: center;
+}
+
+.stack-tilt {
+  position: relative;
+  width: calc(var(--width) * var(--u));
+  height: calc(var(--height) * var(--u));
+  transform-style: preserve-3d;
+  transform: scale(
+      calc(
+        var(--closed-scale) + (var(--open-scale) - var(--closed-scale)) *
+          var(--open)
+      )
+    )
+    rotateX(calc(57deg * var(--open))) rotateZ(calc(-36deg * var(--open)));
+}
+
+.stack-layer {
+  --shown: var(--face);
+  --thickness: calc(0.7 * var(--u));
+  --pull: 0;
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  /* While it is closed, the lower layers only show below the app, in a line. */
+  transform: translateY(
+      calc((1 - var(--level)) * 0.45 * var(--u) * (1 - var(--open)))
+    )
+    translate(
+      calc(var(--pull) * var(--u) * var(--open) * -1),
+      calc(var(--pull) * var(--u) * var(--open) * -0.727)
+    )
+    translateZ(calc(var(--level) * (1px + var(--gap) * var(--u) * var(--open))));
+  background: var(--shown);
+  color: var(--ink);
+  transition: --pull 450ms ease;
+}
+
+/*
+ * The layer that the text is about slides out to the left, like a drawer. The
+ * second number above keeps it level, so it never covers the layer below.
+ */
+.stack-layer[data-focus="true"] {
+  --pull: 1.5;
+}
+
+/* The two sides of a slab that the reader can see. */
+.stack-layer::before,
+.stack-layer::after,
+.stack-chip::before,
+.stack-chip::after {
+  content: "";
+  position: absolute;
+  background: color-mix(in oklab, var(--shown), var(--stack-edge) 38%);
+}
+
+.stack-layer::before,
+.stack-chip::before {
+  top: 100%;
+  left: 0;
+  right: 0;
+  height: var(--thickness);
+  transform: rotateX(-90deg);
+  transform-origin: top;
+}
+
+.stack-layer::after,
+.stack-chip::after {
+  top: 0;
+  bottom: 0;
+  right: 100%;
+  width: var(--thickness);
+  background: color-mix(in oklab, var(--shown), var(--stack-edge) 58%);
+  transform: rotateY(-90deg);
+  transform-origin: right;
+}
+
+.stack-layer[data-layer="screen"] {
+  --level: 1;
+  --face: var(--stack-screen);
+  --ink: var(--stack-dark);
+}
+
+.stack-layer[data-layer="server"] {
+  --level: 0;
+  --face: var(--stack-server);
+  --ink: var(--stack-dark);
+}
+
+.stack-layer[data-layer="database"] {
+  --level: -1;
+  --face: var(--stack-database);
+  --ink: #fff;
+}
+
+/* The words on a layer are read at an angle, so they have to be large. */
+.stack-title {
+  position: absolute;
+  left: calc(var(--padding) * var(--u));
+  top: calc(var(--padding) * var(--u));
+  font-size: calc(var(--title) * var(--u));
+  line-height: 1;
+}
+
+.stack-lines {
+  position: absolute;
+  left: calc(var(--padding) * var(--u));
+  right: calc(var(--padding) * var(--u));
+  top: calc(var(--lines-from) * var(--u));
+}
+
+.stack-lines,
+.stack-chip {
+  font-family: var(--font-geist-mono), monospace;
+  font-size: calc(var(--line) * var(--u));
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.5;
+}
+
+.stack-app {
+  padding: calc(1.2 * var(--u));
+  font-size: calc(var(--app) * var(--u));
+}
+
+/* The message that travels. It lands on the first line of every layer. */
+.stack-chip {
+  --shown: var(--stack-screen);
+  --thickness: calc(0.5 * var(--u));
+  --side: calc(0.6 * var(--u));
+  position: absolute;
+  left: calc((var(--padding) - 1.5 * var(--open)) * var(--u) - var(--side));
+  top: calc((var(--lines-from) - 1.09 * var(--open)) * var(--u));
+  padding: 0 var(--side);
+  background: var(--shown);
+  color: var(--stack-dark);
+  white-space: nowrap;
+  opacity: 0;
+  transform-style: preserve-3d;
+  transform: translateZ(
+    calc((var(--chip-level) * var(--gap) * var(--open) + 0.55) * var(--u))
+  );
+  transition:
+    --chip-level 560ms cubic-bezier(0.55, 0, 0.25, 1),
+    opacity 200ms ease;
+  pointer-events: none;
+}
+
+.stack-chip[data-at="screen"] {
+  --chip-level: 1;
+}
+
+.stack-chip[data-at="server"] {
+  --chip-level: 0;
+}
+
+.stack-chip[data-at="database"] {
+  --chip-level: -1;
+}
+
+.stack-chip[data-moving="true"] {
+  opacity: 1;
+}
+
+.stack-chip[data-refused="true"] {
+  --shown: var(--stack-dark);
+  color: #ffe5eb;
+}
+
+.stack-new {
+  animation: stack-new 900ms ease-out;
+}
+
+@keyframes stack-new {
+  from {
+    background: color-mix(in oklab, currentColor 45%, transparent);
+  }
+}
+
+.stack-swap {
+  animation: stack-swap 260ms ease-out;
+}
+
+@keyframes stack-swap {
+  from {
+    opacity: 0;
+  }
+}
+
+.display {
+  font-family: var(--font-display), var(--font-geist-sans), sans-serif;
+  font-stretch: 118%;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+}
+
+.display-small {
+  font-family: var(--font-display), var(--font-geist-sans), sans-serif;
+  font-stretch: 110%;
+  font-weight: 700;
+  letter-spacing: -0.012em;
+}
+
+/* A small phone, the open layers have to fit above the text. */
+@media (max-width: 1023px) and (max-height: 740px) {
+  .stack-scene {
+    --open-scale: 0.55;
+    --gap: 13.6;
+  }
+}
+
+@media (min-width: 1024px) {
+  .stack-scene {
+    --u: min(1.28vw, 2.05svh, 20px);
+    --width: 27;
+    --height: 20;
+    --gap: 16.6;
+    --closed-scale: 1.12;
+    --open-scale: 0.95;
+    --title: 2.8;
+    --line: 2.1;
+    --lines-from: 7;
+    --app: 1.26;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stack-layer,
+  .stack-chip {
+    transition: none;
+  }
+
+  .stack-new,
+  .stack-swap {
+    animation: none;
+  }
+}

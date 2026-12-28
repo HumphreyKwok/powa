@@ -1,59 +1,59 @@
 import { Fragment } from "react"
 
-import { isComingSoon } from "@/lib/pageroutes"
+import { isComingSoon, PageRoutes } from "@/lib/pageroutes"
 import {
   Breadcrumb,
   BreadcrumbItem,
   BreadcrumbLink,
   BreadcrumbList,
-  BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
 
+/** Pages that can be opened, and have no entry in the sidebar. */
+const UNLISTED_TITLES: Record<string, string> = {
+  "/course": "Course Contents",
+}
+
+/** The pages above this one. Its own title is the heading right below. */
 export default function PageBreadcrumb({ paths }: { paths: string[] }) {
+  const ancestors = paths
+    .slice(0, -1)
+    .map((path, index) => ({
+      title: path,
+      href: `/${paths.slice(0, index + 1).join("/")}`,
+    }))
+    .map(({ title, href }) => ({ title: findTitle(href, title), href }))
+
+  if (ancestors.length === 0) return null
+
   return (
-    <div className="pb-5">
-      <Breadcrumb>
-        <BreadcrumbList>
-          <BreadcrumbItem>
-            <BreadcrumbLink>Docs</BreadcrumbLink>
-          </BreadcrumbItem>
-
-          {paths.map((path, index) => {
-            const page = `/${paths.slice(0, index + 1).join("/")}`
-            const href = `/docs${page}`
-
-            return (
-              <Fragment key={path}>
-                <BreadcrumbSeparator />
-                <BreadcrumbItem>
-                  {index < paths.length - 1 ? (
-                    isComingSoon(page) ? (
-                      toTitleCase(path)
-                    ) : (
-                      <BreadcrumbLink href={href} className="a">
-                        {toTitleCase(path)}
-                      </BreadcrumbLink>
-                    )
-                  ) : (
-                    <BreadcrumbPage className="b">
-                      {toTitleCase(path)}
-                    </BreadcrumbPage>
-                  )}
-                </BreadcrumbItem>
-              </Fragment>
-            )
-          })}
-        </BreadcrumbList>
-      </Breadcrumb>
-    </div>
+    <Breadcrumb>
+      <BreadcrumbList>
+        {ancestors.map(({ title, href }, index) => (
+          <Fragment key={href}>
+            {index > 0 && <BreadcrumbSeparator />}
+            <BreadcrumbItem>
+              {isComingSoon(href) ? (
+                title
+              ) : (
+                <BreadcrumbLink href={`/docs${href}`}>{title}</BreadcrumbLink>
+              )}
+            </BreadcrumbItem>
+          </Fragment>
+        ))}
+      </BreadcrumbList>
+    </Breadcrumb>
   )
 }
 
+function findTitle(href: string, path: string): string {
+  const page = PageRoutes.find((route) => route.href === href)
+  return page?.title ?? UNLISTED_TITLES[href] ?? toTitleCase(path)
+}
+
 function toTitleCase(input: string): string {
-  const words = input.split("-")
-  const capitalizedWords = words.map(
-    (word) => word.charAt(0).toUpperCase() + word.slice(1) //can be replaced using tailwind first-letter:uppercase
-  )
-  return capitalizedWords.join(" ")
+  return input
+    .split(/[-_]/)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ")
 }

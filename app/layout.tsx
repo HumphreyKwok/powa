@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import localFont from "next/font/local"
 import { GoogleTagManager } from "@next/third-parties/google"
 import { Analytics } from "@vercel/analytics/react"
 import { GeistMono } from "geist/font/mono"
@@ -10,6 +11,15 @@ import { Navbar } from "@/components/navigation/navbar"
 import { ThemeProvider } from "@/components/theme-provider"
 
 import "./globals.css"
+import "./stack.css"
+
+/** For headings only. The file has every weight and width in it. */
+const displayFont = localFont({
+  src: "./fonts/Archivo-Variable.woff2",
+  variable: "--font-display",
+  weight: "100 900",
+  declarations: [{ prop: "font-stretch", value: "62% 125%" }],
+})
 
 const baseUrl = Settings.metadataBase
 
@@ -50,7 +60,7 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning>
       {Settings.gtmconnected && <GoogleTagManager gtmId={Settings.gtm} />}
       <body
-        className={`${GeistSans.variable} ${GeistMono.variable} font-regular`}
+        className={`${GeistSans.variable} ${GeistMono.variable} ${displayFont.variable} font-regular`}
         suppressHydrationWarning
       >
         <ThemeProvider

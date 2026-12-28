@@ -1,5 +1,7 @@
 import Pre from "@/components/ui/pre"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import CoursePartList from "@/components/course/course-parts"
+import PartArticles from "@/components/course/part-articles"
 import Card from "@/components/markdown/card"
 import CardGrid from "@/components/markdown/cardgrid"
 import { FileTree } from "@/components/markdown/dynamic-filetree"
@@ -13,10 +15,12 @@ export const components = {
   a: RoutedLink,
   Card,
   CardGrid,
+  CoursePartList,
   FileTree,
   Folder,
   File,
   Note,
+  PartArticles,
   pre: Pre,
   SqlExercise,
   Step,

@@ -1,9 +1,11 @@
 import { notFound } from "next/navigation"
 
+import { getPart } from "@/lib/course"
 import { getDocument, getDocumentSlugs } from "@/lib/markdown"
 import { Settings } from "@/lib/meta"
 import { isComingSoon, PageRoutes } from "@/lib/pageroutes"
 import { Typography } from "@/components/ui/typography"
+import PageHeader from "@/components/navigation/page-header"
 import PageBreadcrumb from "@/components/navigation/pagebreadcrumb"
 import PageNavigation from "@/components/navigation/pageNavigation"
 import Pagination from "@/components/navigation/pagination"
@@ -36,18 +38,17 @@ export default async function Pages({ params }: PageProps) {
   const { frontmatter, content, tocs } = res
 
   return (
-    <div className="flex items-start gap-14">
-      <div className="flex-[3] pt-10">
+    <div className="flex items-start justify-between gap-14">
+      <article className="min-w-0 max-w-[50rem] flex-1 pb-16 pt-10">
         <PageBreadcrumb paths={slug} />
-        <Typography>
-          <h1 className="text-3xl -mt-2">{frontmatter.title}</h1>
-          <p className="-mt-4 text-base text-muted-foreground text-[16.5px]">
-            {frontmatter.description}
-          </p>
-          <div>{content}</div>
-          <Pagination pathname={pathName} />
-        </Typography>
-      </div>
+        <PageHeader
+          title={frontmatter.title}
+          description={frontmatter.description}
+          layers={getPart(`/${pathName}`)?.layers}
+        />
+        <Typography>{content}</Typography>
+        <Pagination pathname={pathName} />
+      </article>
       <PageNavigation
         tocs={tocs}
         pathName={pathName}

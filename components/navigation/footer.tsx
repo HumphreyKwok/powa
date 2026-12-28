@@ -21,12 +21,7 @@ export function Footer() {
               target="_blank"
               rel="noopener noreferrer"
             >
-              <Image
-                src="/logo.svg"
-                alt="Rubix Studios Logo"
-                width={30}
-                height={30}
-              />
+              <Image src="/logo.svg" alt="hinzik.dev" width={30} height={30} />
             </Link>
           </div>
         )}
