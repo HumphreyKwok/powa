@@ -70,6 +70,16 @@ const getDocumentPath = (() => {
   }
 })()
 
+/** Every page that is written, also the ones without a sidebar entry. */
+export async function getDocumentSlugs(): Promise<string[]> {
+  const root = path.join(process.cwd(), "contents/docs")
+  const files = await fs.readdir(root, { recursive: true })
+  return files
+    .filter((file) => path.basename(file) === "index.mdx")
+    .map((file) => path.dirname(file).split(path.sep).join("/"))
+    .filter((slug) => slug !== ".")
+}
+
 export async function getDocument(slug: string) {
   try {
     const contentPath = getDocumentPath(slug)

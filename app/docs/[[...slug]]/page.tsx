@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation"
 
-import { getDocument } from "@/lib/markdown"
+import { getDocument, getDocumentSlugs } from "@/lib/markdown"
 import { Settings } from "@/lib/meta"
 import { isComingSoon, PageRoutes } from "@/lib/pageroutes"
 import { Typography } from "@/components/ui/typography"
@@ -95,8 +95,10 @@ export async function generateMetadata({ params }: PageProps) {
   }
 }
 
-export function generateStaticParams() {
-  return PageRoutes.filter((item) => item.href).map((item) => ({
-    slug: item.href.split("/").slice(1),
-  }))
+/** A page that is missing here does not exist in a static export. */
+export async function generateStaticParams() {
+  const slugs = await getDocumentSlugs()
+  return slugs
+    .filter((slug) => !isComingSoon(`/${slug}`))
+    .map((slug) => ({ slug: slug.split("/") }))
 }
