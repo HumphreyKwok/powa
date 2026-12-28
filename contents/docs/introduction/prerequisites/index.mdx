@@ -1,79 +1,221 @@
 ---
 title: Prerequisites
-description: This guide covers the knowledge you should have before starting the course.
+description: The five pieces of programming that the course expects, with a short test that tells you whether you could skip this page
 keywords:
   [
     "javascript",
+    "programming basics",
+    "variables",
+    "loops",
+    "terminal",
     "the powa project",
     "fullstack development course",
-    "guide",
-    "nextjs",
-    "open-source",
   ]
 ---
 
-**(Incompleted, requires contributions)**
+## Do You Need This Page?
 
-## Prerequisites
+Read this program and decide what it prints, before you read on.
 
-As I mentioned earlier, I recommend you to have the basic understanding of modern programming. If you do not, you might find it difficult for you to follow the rest of the course.
+```js
+const expenses = [3800, 6500, 3800, 12000]
+const limit = 10000
 
-- How to declare variables,
-- How do to basic arithmetics
-- How to write conditional blocks
-- How do use basic logical operators (_AND_ and _OR_)
-- How to use loops
+let total = 0
+for (const cents of expenses) {
+  if (cents < limit && total < 20000) {
+    total = total + cents
+  }
+}
 
-You can find any online resouces that you like to learn the above knowledge, I personally recommend section 1 and section 2 of the part of [javascript.info](https://www.javascript.info/).
+console.log(total)
+```
 
-However, if your time is tight and you want to get your feet wet as soon as possible, the following is a quick guide on it.
+<details>
+<summary>Answer</summary>
+
+It prints `14100`. The loop looks at the four expenses one after another and adds three of them. The last one is left out because 12000 is not below the limit. The second condition never stops anything, since the total does not reach 20000.
+
+</details>
+
+If you got it right and you know why the 12000 is missing, you know enough. Continue with [Setup](/docs/introduction/setup), or go straight to [Part I](/docs/course/part1), whose first four articles need no installation at all.
+
+If you did not, the rest of this page explains every piece of that program. It is a quick guide and not a course. If you would rather take your time, I recommend the first two chapters of [javascript.info](https://javascript.info/).
+
+## Where to Try It
+
+You already have everything you need, because every browser can run JavaScript. Press `F12`, or `Cmd + Option + J` in Chrome on a Mac, and choose the tab called _Console_. Type a line, press Enter, and you see the result. `Shift + Enter` begins a new line without running anything.
+
+Type the examples instead of pasting them. You learn more from it, and Chrome might refuse the first thing you paste anyway, to protect people from strangers who ask them to run something. If the console complains that a name has already been declared, reload the page and start again.
+
+The amounts are in cents, so `3800` is a coffee for 38.00. There is a good reason for it, and you will see it in a minute.
 
 ## Variable Declaration
 
-<Step>
-<StepItem title="Variable Declaration">
+A variable is a name for a value, so that you could use it again later.
 
-Variable Declaration
+```js
+const coffee = 3800
+let total = 0
 
-</StepItem>
-</Step>
+total = total + coffee
+total = total + coffee
+console.log(total) // 7600
+```
+
+`let` is a name whose value may change, `const` is one whose value stays the same. If you try to change `coffee`, JavaScript stops with `TypeError: Assignment to constant variable.`, which is exactly what you want when somebody changes the price of a coffee by accident.
+
+The line `total = total + coffee` looks wrong if you remember your maths lessons, no number is equal to itself plus 3800. In a program, a single equal sign is not a statement but an instruction: calculate the right side first, then store the result under the name on the left.
+
+A value in quotes is a text, such as `"coffee"`, and a value without quotes is a number or the name of another variable.
 
 ## Arithmetics
 
-<Step>
-<StepItem title="Arithmetics">
+| You write   | You get               | What it does                              |
+| ----------- | --------------------- | ----------------------------------------- |
+| `7 + 2`     | `9`                   | Adds                                      |
+| `7 - 2`     | `5`                   | Subtracts                                 |
+| `7 * 2`     | `14`                  | Multiplies                                |
+| `7 / 2`     | `3.5`                 | Divides                                   |
+| `7 % 2`     | `1`                   | Gives you what is left after the division |
+| `0.1 + 0.2` | `0.30000000000000004` | Surprises everybody once                  |
 
-Arithmetics
+Multiplication and division come first, as in school. `2 + 3 * 4` is `14`, and `(2 + 3) * 4` is `20`. When you are not sure, add the brackets, they cost nothing.
 
-</StepItem>
-</Step>
+The last row is not a mistake in your browser. Computers count in twos, and they cannot write down 0.1 exactly, just as we cannot write down a third with decimals. It does not matter for the weather, and it matters a lot for money. This is why we count in cents, whole numbers do not have this problem.
 
 ## Logical Operators
 
-<Step>
-<StepItem title="Logical Operators">
+A comparison gives you one of two values, `true` or `false`.
 
-Logical Operators
+```js
+3800 === 3800 // true, they are equal
+3800 !== 6500 // true, they are not equal
+3800 < 6500 // true
+3800 >= 6500 // false
+```
 
-</StepItem>
-</Step>
+Mind the three equal signs. One stores a value, three compare two of them. There is also a version with two, and the [JavaScript](/docs/programming/javascript) page explains why we never use it.
+
+You can combine comparisons. `&&` means _and_, both sides have to be true. `||` means _or_, one of them is enough. `!` turns a value around.
+
+```js
+const cents = 6500
+
+cents > 5000 && cents < 10000 // true
+cents < 1000 || cents > 10000 // false
+!(cents > 5000) // false
+```
+
+Be careful when you translate from English. "Show me the small and the large expenses" sounds like an _and_, but no expense is below 10.00 and above 100.00 at the same time, so `cents < 1000 && cents > 10000` finds nothing, ever. You are asking for the ones that are small _or_ large.
 
 ## Conditional Blocks
 
-<Step>
-<StepItem title="Conditional Blocks">
+A condition decides whether a block of code runs. The block is what stands between the curly brackets.
 
-Conditional Blocks
+```js
+const cents = 6500
 
-</StepItem>
-</Step>
+if (cents > 10000) {
+  console.log("large")
+} else if (cents > 5000) {
+  console.log("medium")
+} else {
+  console.log("small")
+}
+// medium
+```
+
+JavaScript reads from the top, runs the first block whose condition is true, and skips the rest. The order matters for this reason. Swap the first two conditions and try it with `12000`, it prints `medium`, because 12000 is above 5000 as well and nobody asks any further.
 
 ## Loops and Iteration
 
-<Step>
-<StepItem title="Loops and Iteration">
+A loop does the same thing for several values. A list is written in square brackets, and `for ... of` hands you its values one after another.
 
-Loops and Iteration
+```js
+const expenses = [3800, 6500, 3800]
 
-</StepItem>
-</Step>
+let total = 0
+for (const cents of expenses) {
+  total = total + cents
+}
+console.log(total) // 14100
+```
+
+Look at where `total` begins. If you set it back with `total = 0` inside the loop, it starts from zero for every expense, and you get the last price instead of the sum. If you move the whole line `let total = 0` into the loop, the last line stops with `ReferenceError: total is not defined`, because a name that is created between curly brackets is forgotten after the closing one. Everybody makes these two mistakes, and you find them quickly if you print the value inside the loop.
+
+Sometimes you need the position as well. Computers count from zero, the first expense is `expenses[0]` and the last one of three is `expenses[2]`.
+
+```js
+for (let i = 0; i < expenses.length; i++) {
+  console.log(i, expenses[i])
+}
+// 0 3800
+// 1 6500
+// 2 3800
+```
+
+The first line has three parts: where to start, how long to continue, and what to do after each round. `i++` is short for `i = i + 1`. If you write `<=` instead of `<`, the loop asks for one expense too many and gets `undefined`, which means that there is nothing.
+
+The last kind runs for as long as its condition is true. How many months does it take to save 1,000.00, if you put away 150.00 each month?
+
+```js
+let saved = 0
+let months = 0
+while (saved < 100000) {
+  saved = saved + 15000
+  months = months + 1
+}
+console.log(months) // 7
+```
+
+If the condition never becomes false, the loop never ends and the page freezes. Close the tab, nothing is broken.
+
+## The Terminal
+
+This one has nothing to do with programming, and courses often forget to mention it. From the last article of Part I we type commands into a terminal. On a Mac the application is called _Terminal_, on Windows use _PowerShell_. You need to know these, and they work in both:
+
+| Command           | What it does                                       |
+| ----------------- | -------------------------------------------------- |
+| `pwd`             | Shows the folder you are in                        |
+| `ls`              | Lists what is inside                               |
+| `cd my-folder`    | Goes into a folder, `cd ..` goes back out          |
+| `mkdir my-folder` | Creates a folder                                   |
+| `Ctrl + C`        | Stops the program that is running                  |
+| Arrow up          | Brings back the last command, so you can change it |
+
+When a command says that a file does not exist, you are most likely in the wrong folder. Ask `pwd` first.
+
+## What You Do Not Need
+
+You do not have to know _async/await_, callbacks, higher-order functions or how to change a page with JavaScript. The same is true for SQL, Docker and React. We explain each of them when we need it, and the [Programming Knowledge](/docs/programming) pages are there if you want to know more.
+
+## Checkpoint
+
+Take the four expenses from the beginning, `[3800, 6500, 3800, 12000]`. Write a program that prints how many of them are above 50.00, and which one is the largest. Do not look at the examples unless you are stuck.
+
+<details>
+<summary>Answer</summary>
+
+It prints `2 12000`. Yours may look different, there is more than one way to do it.
+
+```js
+const expenses = [3800, 6500, 3800, 12000]
+
+let count = 0
+let largest = 0
+for (const cents of expenses) {
+  if (cents > 5000) {
+    count = count + 1
+  }
+  if (cents > largest) {
+    largest = cents
+  }
+}
+
+console.log(count, largest)
+```
+
+</details>
+
+If it works, you know enough for the whole course. Continue with the [Curriculum](/docs/introduction/curriculum) to see what is ahead of you.

@@ -109,6 +109,13 @@
   padding: 0.75px 12.5px;
 }
 
+/* Shows === and >= as they are typed, the code font would merge them. */
+code,
+pre,
+textarea {
+  font-variant-ligatures: none;
+}
+
 pre {
   padding: 0 !important;
   width: inherit !important;

@@ -17,12 +17,10 @@ export const Documents: Paths[] = [
       {
         title: "Prerequisites",
         href: "/prerequisites",
-        comingSoon: true,
       },
       {
         title: "Course Curriculum",
         href: "/curriculum",
-        comingSoon: true,
       },
       {
         title: "Setup",
@@ -299,4 +297,4 @@ export const Documents: Paths[] = [
 ]
 
 /** Overview pages that are not written yet and have no entry in the sidebar. */
-export const UnlistedComingSoon = ["/course"]
+export const UnlistedComingSoon: string[] = []
