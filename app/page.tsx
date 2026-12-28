@@ -14,18 +14,18 @@ export const metadata: Metadata = {
 function Intro() {
   return (
     <>
-      <h1 className="display text-balance text-[3.1rem] leading-[0.95] sm:text-7xl lg:text-[min(6.4vw,6.25rem)]">
+      <h1 className="stack-intro-title display text-balance leading-[0.95]">
         What is a web app, actually?
       </h1>
-      <p className="mt-5 max-w-[27rem] text-lg leading-relaxed lg:mt-8 lg:text-xl lg:leading-relaxed">
+      <p className="stack-text mt-[1.1em] max-w-[27rem]">
         As far as I can tell, it stores information, delivers it, and shows it
         to people. That&apos;s it. You do not have to believe me, press Save and
         look inside.
       </p>
-      <p className="mt-4 lg:mt-9">
+      <p className="stack-text mt-[1em]">
         <Link
           href={FIRST_ARTICLE}
-          className="rounded-sm font-semibold underline decoration-primary decoration-[3px] underline-offset-[6px] lg:text-lg hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="rounded-sm font-semibold underline decoration-primary decoration-[3px] underline-offset-[6px] hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           Skip to the course
         </Link>

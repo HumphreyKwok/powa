@@ -19,11 +19,11 @@ const STEP_LAYERS: readonly LayerName[] = [
 
 function Step({ title, children }: PropsWithChildren & { title: ReactNode }) {
   return (
-    <div className="flex min-h-[72svh] flex-col justify-start pt-8 lg:min-h-[95svh] lg:justify-center lg:pt-0">
-      <h2 className="display text-balance text-[2rem] leading-[1.05] sm:text-5xl lg:text-[3.5rem]">
+    <div className="stack-step">
+      <h2 className="stack-step-title display text-balance leading-[1.05]">
         {title}
       </h2>
-      <div className="mt-4 max-w-[27rem] space-y-5 text-pretty text-lg leading-relaxed lg:mt-6 lg:text-xl lg:leading-relaxed">
+      <div className="stack-text mt-4 max-w-[27rem] space-y-5 text-pretty">
         {children}
       </div>
     </div>
@@ -58,12 +58,10 @@ export function StackStory({ intro }: { intro: ReactNode }) {
   const focus = trip?.at ?? STEP_LAYERS[step] ?? null
 
   return (
-    <section className="mx-auto w-full max-w-[84rem] px-5 sm:px-8 lg:grid lg:grid-cols-[minmax(0,9fr)_minmax(0,14fr)] lg:gap-x-8">
-      <div className="pt-10 lg:col-start-1 lg:row-start-1 lg:flex lg:h-[calc(100svh-4rem)] lg:flex-col lg:justify-center lg:pt-0">
-        {intro}
-      </div>
+    <section className="stack-story mx-auto w-full max-w-[84rem] px-5 sm:px-8">
+      <div className="stack-intro">{intro}</div>
 
-      <div className="sticky top-16 z-10 h-[27rem] max-h-[52svh] min-h-[21rem] bg-background lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:h-[calc(100svh-4rem)] lg:max-h-none lg:self-start">
+      <div className="stack-stage bg-background">
         <div ref={scene} className="stack-scene h-full">
           <div className="stack-tilt">
             <DatabaseLayer expenses={stored} isFocus={focus === "database"} />
@@ -80,7 +78,7 @@ export function StackStory({ intro }: { intro: ReactNode }) {
         </div>
       </div>
 
-      <div ref={steps} className="lg:col-start-1 lg:row-start-2">
+      <div ref={steps} className="stack-steps">
         <Step title="The screen">
           <p>
             This is the part that people call the app. It knows surprisingly
