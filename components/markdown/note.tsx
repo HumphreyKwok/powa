@@ -26,7 +26,7 @@ export default function Note({
   return (
     <div
       className={cn(
-        "border rounded-md py-0.5 px-3.5 text-sm tracking-wide",
+        "my-6 border rounded-md py-1 px-5 text-base leading-relaxed",
         noteClassNames
       )}
     >

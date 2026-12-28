@@ -45,12 +45,20 @@ export default function Search() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.key === "k") {
+      if ((event.metaKey || event.ctrlKey) && event.key === "k") {
         event.preventDefault()
         setIsOpen(true)
       }
 
-      if (isOpen && event.key === "Enter" && filteredResults.length > 2) {
+      // Only from the text box: Enter on a focused result opens that result.
+      const isTyping = event.target instanceof HTMLInputElement
+
+      if (
+        isOpen &&
+        isTyping &&
+        event.key === "Enter" &&
+        filteredResults.length > 0
+      ) {
         const selected = filteredResults[0]
         if ("href" in selected) {
           window.location.href = `/docs${selected.href}`

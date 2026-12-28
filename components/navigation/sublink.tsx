@@ -27,18 +27,14 @@ export default function SubLink(
   }
 ) {
   const path = usePathname()
-  const [isOpen, setIsOpen] = useState(false) //Changed it to closed by default
+  const isCurrent =
+    isRoute(props) && (path === props.href || path.startsWith(`${props.href}/`))
+  // Open from the first paint, so that the menu does not move while loading.
+  const [isOpen, setIsOpen] = useState(isCurrent)
 
   useEffect(() => {
-    if (
-      isRoute(props) &&
-      props.href &&
-      path !== props.href &&
-      path.includes(props.href)
-    ) {
-      setIsOpen(true)
-    }
-  }, [path, props])
+    if (isCurrent) setIsOpen(true)
+  }, [isCurrent])
 
   if (!isRoute(props)) {
     return null

@@ -37,6 +37,13 @@ function memoize<T extends (...args: any[]) => any>(fn: T): T {
   }) as T
 }
 
+/** Left out of a search such as "how to use docker", because every page has them. */
+const questionWords = new Set(
+  "and are can does for how the this use what when where which why with you".split(
+    " "
+  )
+)
+
 const searchablePages = searchData.filter(({ slug }) => !isComingSoon(slug))
 
 const memoizedSearchMatch = memoize(searchMatch)
@@ -138,6 +145,17 @@ function searchMatch(a: string, b: string): number {
   return Math.min(prevRow[aLen], maxDistance)
 }
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+/** `\b` only works next to a letter or digit, so `c++` gets none at its end. */
+function wholeWords(query: string): RegExp {
+  const start = /^\w/.test(query) ? "\\b" : ""
+  const end = /\w$/.test(query) ? "\\b" : ""
+  return new RegExp(`${start}${escapeRegExp(query)}${end}`, "gi")
+}
+
 function calculateRelevance(
   query: string,
   title: string,
@@ -145,7 +163,7 @@ function calculateRelevance(
 ): number {
   const lowerQuery = query.toLowerCase().trim()
   const lowerTitle = title.toLowerCase()
-  const lowerContent = memoizedCleanMdxContent(content)
+  const lowerContent = memoizedCleanMdxContent(content).toLowerCase()
   const queryWords = lowerQuery.split(/\s+/)
 
   let score = 0
@@ -171,9 +189,7 @@ function calculateRelevance(
     }
   }
 
-  const exactMatches = lowerContent.match(
-    new RegExp(`\\b${lowerQuery}\\b`, "gi")
-  )
+  const exactMatches = lowerContent.match(wholeWords(lowerQuery))
   if (exactMatches) {
     score += exactMatches.length * 20
   }
@@ -258,25 +274,25 @@ function safeURI(str: string): string {
 
 function extractSnippet(content: string, query: string): string {
   const lowerContent = content.toLowerCase()
-  const queryWords = query.toLowerCase().split(/\s+/)
+  const lowerQuery = query.toLowerCase()
+  const longestFirst = lowerQuery
+    .split(/\s+/)
+    .sort((a, b) => b.length - a.length)
 
-  const indices: number[] = []
-  queryWords.forEach((word) => {
-    const index = lowerContent.indexOf(word)
-    if (index !== -1) {
-      indices.push(index)
-    }
-  })
+  // The whole query if the page has it, otherwise its longest word.
+  const match = [lowerQuery, ...longestFirst].find((text) =>
+    lowerContent.includes(text)
+  )
 
-  if (indices.length === 0) {
+  if (!match) {
     return content.slice(0, 100)
   }
 
-  const avgIndex = Math.floor(indices.reduce((a, b) => a + b) / indices.length)
+  const matchIndex = lowerContent.indexOf(match)
   const snippetLength = 150
   const contextLength = Math.floor(snippetLength / 2)
-  const start = Math.max(0, avgIndex - contextLength)
-  const end = Math.min(avgIndex + contextLength, content.length)
+  const start = Math.max(0, matchIndex - contextLength)
+  const end = Math.min(matchIndex + contextLength, content.length)
 
   let snippet = content.slice(start, end).replace(/\n/g, " ").trim()
   snippet = safeURI(snippet)
@@ -289,7 +305,9 @@ function extractSnippet(content: string, query: string): string {
 export function advanceSearch(query: string) {
   const lowerQuery = query.toLowerCase().trim()
 
-  const queryWords = lowerQuery.split(/\s+/).filter((word) => word.length >= 3)
+  const longWords = lowerQuery.split(/\s+/).filter((word) => word.length >= 3)
+  const topicWords = longWords.filter((word) => !questionWords.has(word))
+  const queryWords = topicWords.length > 0 ? topicWords : longWords
 
   if (queryWords.length === 0) return []
 
@@ -309,11 +327,17 @@ export function advanceSearch(query: string) {
         )
         const proximityScore = calculateProximityScore(
           queryWords.join(" "),
-          cleanedContent
+          cleanedContent.toLowerCase()
         )
         relevanceScore += proximityScore
 
-        const snippet = extractSnippet(cleanedContent, lowerQuery)
+        const pageText =
+          `${title} ${doc.description || ""} ${cleanedContent}`.toLowerCase()
+        const matchedWords = queryWords.filter((word) =>
+          pageText.includes(word)
+        ).length
+
+        const snippet = extractSnippet(cleanedContent, queryWords.join(" "))
         const highlightedSnippet = highlight(snippet, queryWords.join(" "))
 
         return {
@@ -322,23 +346,17 @@ export function advanceSearch(query: string) {
           snippet: highlightedSnippet,
           description: doc.description || "",
           relevance: relevanceScore,
+          matchedWords,
+          hasExactTitle: title.toLowerCase() === lowerQuery,
         }
       })
-      .filter((doc) => {
-        const queryWords = lowerQuery.split(/\s+/)
-
-        return (
-          doc.relevance > 0 &&
-          queryWords.some(
-            (word) =>
-              doc.title.toLowerCase().includes(word) ||
-              (doc.description &&
-                doc.description.toLowerCase().includes(word)) ||
-              (doc.snippet && doc.snippet.toLowerCase().includes(word))
-          )
-        )
-      })
-      .sort((a, b) => b.relevance - a.relevance)
+      .filter((doc) => doc.matchedWords > 0)
+      .sort(
+        (a, b) =>
+          Number(b.hasExactTitle) - Number(a.hasExactTitle) ||
+          b.matchedWords - a.matchedWords ||
+          b.relevance - a.relevance
+      )
   )
 
   return results
@@ -431,7 +449,7 @@ export function highlight(snippet: string, searchTerms: string): string {
   const terms = searchTerms
     .split(/\s+/)
     .filter((term) => term.trim().length > 0)
-    .map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .map(escapeRegExp)
 
   if (terms.length === 0) return snippet
 

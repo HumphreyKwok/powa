@@ -23,6 +23,7 @@ export default {
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
         ring: "hsl(var(--ring))",
+        code: "hsl(var(--code))",
         background: "hsl(var(--background))",
         foreground: "hsl(var(--foreground))",
         primary: {
@@ -62,6 +63,7 @@ export default {
       fontFamily: {
         code: ["var(--font-geist-mono)"],
         regular: ["var(--font-geist-sans)"],
+        display: ["var(--font-display)", "var(--font-geist-sans)"],
       },
       keyframes: {
         "accordion-down": {

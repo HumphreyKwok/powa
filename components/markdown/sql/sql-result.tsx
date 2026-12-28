@@ -35,7 +35,7 @@ export function SqlResult({ outcome }: { outcome: SqlOutcome | null }) {
 
   return (
     <>
-      <Table className="!my-0 font-code text-xs">
+      <Table className="sql-result !my-0 font-code">
         <TableHeader>
           <TableRow>
             {outcome.columns.map((column, index) => (

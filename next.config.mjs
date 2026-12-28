@@ -23,6 +23,10 @@ const withoutNodeBuiltins = (config, webpack) => ({
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // The build writes plain files to `out/`, no server is needed for them.
+  output: "export",
+  // There is no server that could resize images either.
+  images: { unoptimized: true },
   // Without this, every docs page fails in `next dev`: the package would use
   // its own copy of React instead of the one bundled with Next.js.
   transpilePackages: ["next-mdx-remote"],

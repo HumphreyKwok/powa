@@ -6,46 +6,48 @@
   :root {
     --background: 347 100% 95%;
     --foreground: 347 5% 10%;
-    --card: 347 50% 90%;
+    --card: 347 60% 98%;
     --card-foreground: 347 5% 15%;
     --popover: 347 100% 95%;
     --popover-foreground: 347 100% 10%;
-    --primary: 347 95% 60%;
+    --primary: 347 80% 42%;
     --primary-foreground: 0 0% 100%;
     --secondary: 347 30% 70%;
     --secondary-foreground: 0 0% 0%;
-    --muted: 309 30% 85%;
+    --muted: 347 50% 90%;
     --muted-foreground: 347 5% 40%;
-    --accent: 309 30% 80%;
+    --accent: 347 45% 87%;
     --accent-foreground: 347 5% 15%;
     --destructive: 0 100% 50%;
     --destructive-foreground: 347 5% 90%;
-    --border: 347 30% 67%;
+    --border: 347 35% 82%;
     --input: 347 30% 50%;
-    --ring: 347 95% 60%;
+    --ring: 347 80% 42%;
     --radius: 0.3rem;
+    --code: 347 60% 98%;
   }
   .dark {
     --background: 347 50% 10%;
     --foreground: 347 5% 90%;
-    --card: 347 50% 10%;
+    --card: 347 45% 12%;
     --card-foreground: 347 5% 90%;
     --popover: 347 50% 5%;
     --popover-foreground: 347 5% 90%;
     --primary: 347 95% 60%;
-    --primary-foreground: 0 0% 100%;
+    --primary-foreground: 347 50% 8%;
     --secondary: 347 30% 20%;
     --secondary-foreground: 0 0% 100%;
-    --muted: 309 30% 25%;
+    --muted: 347 38% 16%;
     --muted-foreground: 347 5% 65%;
-    --accent: 309 30% 25%;
+    --accent: 347 35% 20%;
     --accent-foreground: 347 5% 90%;
     --destructive: 0 100% 50%;
     --destructive-foreground: 347 5% 90%;
-    --border: 347 30% 50%;
+    --border: 347 28% 26%;
     --input: 347 30% 50%;
     --ring: 347 95% 60%;
     --radius: 0.3rem;
+    --code: 347 50% 6%;
   }
 }
 
@@ -60,9 +62,55 @@
 }
 
 .typography {
-  @apply prose prose-zinc prose-headings:scroll-m-20 prose-code:rounded-md prose-code:p-1 prose-code:font-code prose-code:leading-6 prose-code:before:content-none prose-code:after:content-none prose-pre:border prose-pre:bg-neutral-100 prose-img:rounded-md prose-img:border;
-  @apply w-[85vw] !min-w-full pt-2 text-sm prose-code:text-xs sm:mx-auto sm:w-full;
-  @apply dark:prose-invert prose-code:text-neutral-800 dark:prose-code:bg-neutral-900 dark:prose-code:text-white dark:prose-pre:bg-neutral-900;
+  @apply prose prose-zinc prose-headings:scroll-m-20 prose-code:rounded-md prose-code:px-1 prose-code:py-0.5 prose-code:font-code prose-code:before:content-none prose-code:after:content-none prose-pre:border prose-img:rounded-md;
+  @apply w-full max-w-none text-[1.0625rem] leading-[1.75] prose-code:text-[0.86em];
+  @apply dark:prose-invert prose-pre:bg-code prose-code:bg-code prose-code:text-foreground;
+  --tw-prose-body: hsl(var(--foreground));
+  --tw-prose-invert-body: hsl(var(--foreground) / 0.9);
+  --tw-prose-links: hsl(var(--foreground));
+  --tw-prose-invert-links: hsl(var(--foreground));
+}
+
+/*
+ * Text stops at about 75 characters per line. Drawings, tables, code and
+ * exercises may use the whole column.
+ */
+.typography
+  > :is(p, ul, ol, h2, h3, h4, blockquote):not(.not-prose):not(:has(> img)) {
+  max-width: 40rem;
+}
+
+.typography > h2 {
+  margin-top: 2.75em;
+  font-family: var(--font-display), var(--font-geist-sans), sans-serif;
+  font-size: 1.625rem;
+  font-stretch: 112%;
+  font-weight: 750;
+  letter-spacing: -0.015em;
+}
+
+.typography a {
+  text-decoration-color: hsl(var(--primary));
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+
+.typography pre code {
+  @apply bg-transparent text-[0.84375rem] leading-6;
+}
+
+/*
+ * The drawings are made on white paper. They are laid on the page instead,
+ * and in the dark theme they are turned around first, like Excalidraw does.
+ */
+.typography img[src$=".svg"] {
+  border-radius: 0;
+  mix-blend-mode: multiply;
+}
+
+.dark .typography img[src$=".svg"] {
+  filter: invert(1) hue-rotate(180deg);
+  mix-blend-mode: screen;
 }
 
 .prose {
@@ -92,17 +140,27 @@
 }
 
 .prose table {
-  @apply border-collapse border border-border;
-}
-
-.prose th {
-  @apply dark:bg-neutral-900;
+  @apply border-collapse text-[0.9375rem] leading-normal;
 }
 
 .prose th,
 .prose td {
-  @apply border border-border;
-  padding: 8px 10px;
+  @apply border-0 border-b border-border text-left align-top;
+  padding: 0.7rem 1.75rem 0.7rem 0;
+  @apply max-sm:pr-4;
+}
+
+.prose th {
+  @apply border-b-2 border-input font-semibold;
+}
+
+/* Results are looked up, not read, so more of them fit on the screen. */
+.prose table.sql-result {
+  @apply text-[0.8125rem];
+}
+
+.prose table.sql-result :is(th, td) {
+  padding-block: 0.35rem;
 }
 
 .code-line {
