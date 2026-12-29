@@ -43,6 +43,11 @@
   --stage: 54svh;
 }
 
+/* The notice above the header takes its height from the first screen. */
+body:has([data-notice]) .stack-story {
+  --notice: 1.5rem;
+}
+
 .stack-intro {
   padding-top: 2.5rem;
 }
@@ -319,7 +324,7 @@
 /* A wide screen, or one that is wider than high: side by side. */
 @media (min-width: 1024px), (min-width: 560px) and (orientation: landscape) {
   .stack-story {
-    --stage: calc(100svh - 4rem);
+    --stage: calc(100svh - 4rem - var(--notice, 0rem));
     display: grid;
     grid-template-columns: minmax(0, 9fr) minmax(0, 14fr);
     column-gap: 2rem;

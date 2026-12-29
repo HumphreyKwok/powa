@@ -298,3 +298,9 @@ export const Documents: Paths[] = [
 
 /** Overview pages that are not written yet and have no entry in the sidebar. */
 export const UnlistedComingSoon: string[] = []
+
+/**
+ * Pages that Humphrey wrote himself, so the notice about AI is not shown on
+ * them. Add a page here once it is rewritten.
+ */
+export const HandWritten = ["/introduction", "/introduction/overview"]
