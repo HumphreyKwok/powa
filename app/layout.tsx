@@ -8,6 +8,7 @@ import { GeistSans } from "geist/font/sans"
 import { Settings } from "@/lib/meta"
 import { Footer } from "@/components/navigation/footer"
 import { Navbar } from "@/components/navigation/navbar"
+import { Notice } from "@/components/navigation/notice"
 import { ThemeProvider } from "@/components/theme-provider"
 
 import "./globals.css"
@@ -70,6 +71,7 @@ export default function RootLayout({
           disableTransitionOnChange
         >
           <div className="flex flex-col items-center justify-center min-h-svh">
+            <Notice />
             <Navbar />
             {children}
             <Footer />
